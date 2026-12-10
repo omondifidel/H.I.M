@@ -741,7 +741,7 @@ body:has(.library-shell){background:var(--bg)}
   .reader-theme{max-width:68px;padding:0 3px;font-size:10px}
   .rtext{padding:12px 14px 345px}
   .pdf-page{border-radius:10px;margin-bottom:24px}
-  .reader-rail{display:none}
+
   .reader-stage .rtext{width:100%;padding:10px 10px 236px!important}
   .rd{font-size:18px;padding:12px}
   .reader-shell .player{min-height:290px;padding:14px 16px calc(17px + env(safe-area-inset-bottom))}
@@ -1003,19 +1003,16 @@ body:has(.library-shell){background:var(--bg)}
 .notif-kind.k-sys{background:rgba(239,68,68,.14);color:#dc2626}
 .notif-kind.k-rem{background:var(--hl);color:var(--accent-text)}
 
-/* ---------- Reader Left Page Thumbnail Rail & Right Resizable Sound Tray ---------- */
-.reader-stage{display:flex;align-items:flex-start;max-width:1440px;margin:0 auto}
-.reader-rail{position:sticky;top:56px;width:154px;flex:none;height:calc(100vh - 56px);border-right:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;z-index:4}
-.rail-head{padding:11px 12px 9px;font-size:10px;font-weight:800;letter-spacing:1.2px;color:var(--muted);border-bottom:1px solid var(--line)}
-.rail-scroll{flex:1;overflow-y:auto;padding:10px 10px 40px;display:flex;flex-direction:column;gap:10px}
-.thumb-card{border:2px solid transparent;border-radius:11px;background:var(--surface2);padding:6px;display:flex;flex-direction:column;align-items:center;gap:5px;cursor:pointer;transition:border-color .15s,transform .15s,background .15s}
-.thumb-card:hover{border-color:var(--line2);transform:translateY(-1px)}
-.thumb-card.on{border-color:var(--accent);background:var(--hl)}
-.thumb-frame{width:100%;aspect-ratio:3/4;border-radius:7px;overflow:hidden;background:var(--surface);border:1px solid var(--line);display:grid;place-items:center}
-.thumb-frame canvas{width:100%;height:100%;object-fit:cover;display:block}
-.thumb-skel{font-size:12px;font-weight:700;color:var(--muted)}
-.thumb-num{font-size:11px;font-weight:600;color:var(--text)}
-.reader-stage .rtext{flex:1;min-width:0;padding-bottom:140px!important}
+/* ---------- Reader Right Resizable Sound Tray ---------- */
+.reader-stage{display:block;width:100%;max-width:1440px;margin:0 auto}
+.reader-stage .rtext{flex:1;min-width:0;margin:0 auto;padding-bottom:140px!important}
+.reader-stage .rtext.zoomed{overflow-x:auto}
+.reader-zoom-controls{display:flex;align-items:center;justify-content:flex-end;gap:7px;width:min(100%,850px);margin:0 auto 10px}
+.reader-zoom-controls button{height:36px;min-width:38px;padding:0 10px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);font-size:16px;font-weight:700}
+.reader-zoom-controls button:disabled{opacity:.45;cursor:default}
+.reader-zoom-controls output{min-width:44px;color:var(--muted);font-size:12px;text-align:center}
+.reader-shell .pdf-page.zoomed{max-width:none;margin-left:0;margin-right:0}
+.reader-shell .pdf-page{touch-action:pan-x pan-y pinch-zoom}
 
 @media(min-width:900px){
   .reader-shell .player.right-tray{
@@ -1038,9 +1035,6 @@ body:has(.library-shell){background:var(--bg)}
 .reader-shell .player.right-tray .pill{height:30px;padding:0 10px;font-size:11px}
 
 @media(max-width:899px){
-  .reader-rail{width:86px}
-  .thumb-card{padding:4px}
-  .thumb-num{font-size:10px}
   .tray-resizer{display:none}
 }
 
@@ -1095,10 +1089,10 @@ body:has(.library-shell){background:var(--bg)}
   .page-nav-pill{height:34px}
   .pnav-btn{width:28px;height:32px}
   .page-nav-pill .pg{width:38px;height:32px;font-size:12px}
-  .reader-rail{width:68px;top:92px;height:calc(100vh - 92px)}
-  .thumb-card{padding:3px;border-radius:8px}
-  .thumb-num{font-size:9px}
-  .reader-stage .rtext{padding:10px 10px 230px!important}
+  .reader-shell .page-nav-pill .pg,
+  .reader-shell .reader-theme,
+  .reader-shell textarea{font-size:16px}
+  .reader-stage .rtext{width:100%;max-width:100%;padding:10px 10px 230px!important}
   .reader-shell .player.right-tray{
     left:auto;right:12px;bottom:12px;transform:none;
     width:min(336px,calc(100vw - 24px));min-height:0;
@@ -1117,7 +1111,7 @@ body:has(.library-shell){background:var(--bg)}
   }
   .sheet.notes-docked.tray-min-mode{bottom:118px;max-height:62vh}
   .sheet.notes-docked .grab{display:none}
-  .sheet.notes-docked .noteArea{height:78px;font-size:14px;padding:8px 10px}
+  .sheet.notes-docked .noteArea{height:78px;font-size:16px;padding:8px 10px}
 }
 
 
@@ -1431,12 +1425,11 @@ body:has(.library-shell){background:var(--bg)}
 .sh-picks{display:flex;flex-wrap:wrap;gap:6px}
 .sh-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.sh-tags i{font-style:normal;font-size:10.5px;padding:1px 7px;border-radius:99px;background:var(--surface2);border:1px solid var(--line2);color:var(--muted)}
 .sh-groups{margin-top:4px;font-size:11px}.sh-groups summary{cursor:pointer;color:var(--muted)}.sh-groups label{display:flex;gap:6px;align-items:center;padding:2px 0}
-.sh-shelf{display:flex;gap:14px;overflow-x:auto;padding-bottom:10px;scroll-snap-type:x mandatory}
-.sh-shelf.wrap{flex-wrap:wrap;overflow:visible}
-.sh-book{display:flex;flex-direction:column;gap:6px;width:150px;flex:none;scroll-snap-align:start}
+.sh-shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));gap:14px;padding-bottom:10px}
+.sh-book{display:flex;flex-direction:column;gap:6px;min-width:0}
 .sh-cover{position:relative;display:flex;flex-direction:column;justify-content:space-between;height:200px;padding:14px 12px;border-left:6px solid color-mix(in srgb,var(--c) 45%,var(--surface));border-radius:6px 12px 12px 6px;background:color-mix(in srgb,var(--c) 13%,var(--surface));color:color-mix(in srgb,var(--c) 70%,var(--text))}
 .sh-cover.deep{background:color-mix(in srgb,var(--c) 26%,var(--surface))}
-.sh-cover b{font-family:Georgia,"Times New Roman",serif;font-size:15px;line-height:1.2}
+.sh-cover b{font-family:Georgia,"Times New Roman",serif;font-size:15px;line-height:1.2;overflow-wrap:anywhere}
 .sh-cover small{font-size:10px;opacity:.85}
 .sh-check{position:absolute;top:8px;right:8px;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--good);color:#fff}
 .sh-book-meta{color:var(--muted);font-size:11px}

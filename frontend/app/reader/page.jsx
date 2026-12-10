@@ -94,7 +94,7 @@ function rangeFor(page, chapters, numPages) {
   return { a, b, label: a === b ? `page ${a}` : `pages ${a}–${b}`, chapter: false };
 }
 
-function PdfPageView({ pdf, pageNumber, paras, activeIdx, activeChunk, hlEnabled, onSelectPara, verses }) {
+function PdfPageView({ pdf, pageNumber, paras, activeIdx, activeChunk, hlEnabled, onSelectPara, verses, zoom }) {
   const canvasRef = useRef(null);
   const [failed, setFailed] = useState(false);
   const [pageData, setPageData] = useState({ lines: [], paraRanges: [] });
@@ -107,8 +107,8 @@ function PdfPageView({ pdf, pageNumber, paras, activeIdx, activeChunk, hlEnabled
         const page = await pdf.getPage(pageNumber);
         if (!active) return;
         const base = page.getViewport({ scale: 1 });
-        const width = Math.max(280, Math.min(900, canvasRef.current?.parentElement?.clientWidth || 720));
-        const viewport = page.getViewport({ scale: Math.min(1.8, width / base.width) });
+        const width = Math.max(280, Math.min(900, canvasRef.current?.parentElement?.parentElement?.clientWidth || 720)) * zoom;
+        const viewport = page.getViewport({ scale: Math.min(3, width / base.width) });
         const canvas = canvasRef.current;
         const context = canvas.getContext("2d", { alpha: false });
         const ratio = Math.min(window.devicePixelRatio || 1, 2);
@@ -167,7 +167,7 @@ function PdfPageView({ pdf, pageNumber, paras, activeIdx, activeChunk, hlEnabled
     }
     setFailed(false); renderPage();
     return () => { active = false; renderTask?.cancel(); };
-  }, [pdf, pageNumber, paras]);
+  }, [pdf, pageNumber, paras, zoom]);
   const activeLines = [];
   const activeRange = pageData.paraRanges[activeIdx];
   if (activeRange && pageData.lines.length) {
@@ -199,7 +199,13 @@ function PdfPageView({ pdf, pageNumber, paras, activeIdx, activeChunk, hlEnabled
   }
   if (failed) return null;
   return (
-    <figure className="pdf-page" style={{ position: "relative" }}>
+    <figure className={"pdf-page" + (zoom > 1 ? " zoomed" : "")} style={{
+      position: "relative",
+      width: zoom > 1 ? `${zoom * 100}%` : undefined,
+      maxWidth: zoom > 1 ? "none" : undefined,
+      marginLeft: zoom > 1 ? 0 : undefined,
+      marginRight: zoom > 1 ? 0 : undefined,
+    }}>
       <canvas ref={canvasRef} aria-label={`PDF page ${pageNumber}`} />
       <div className="pdf-hl-layer">
         {pageData.lines.map((l) => (
@@ -236,75 +242,6 @@ function PdfPageView({ pdf, pageNumber, paras, activeIdx, activeChunk, hlEnabled
 }
 
 
-function PageThumb({ pdf, pageNumber, active, onSelect }) {
-  const boxRef = useRef(null);
-  const canvasRef = useRef(null);
-  const [rendered, setRendered] = useState(false);
-
-  useEffect(() => {
-    const el = boxRef.current;
-    if (!el || !pdf || rendered) return;
-    let cancelled = false;
-    const obs = new IntersectionObserver((entries) => {
-      if (!entries.some((e) => e.isIntersecting)) return;
-      obs.disconnect();
-      (async () => {
-        try {
-          const p = await pdf.getPage(pageNumber);
-          if (cancelled || !canvasRef.current) return;
-          const base = p.getViewport({ scale: 1 });
-          const viewport = p.getViewport({ scale: 112 / base.width });
-          const canvas = canvasRef.current;
-          canvas.width = Math.ceil(viewport.width);
-          canvas.height = Math.ceil(viewport.height);
-          await p.render({ canvasContext: canvas.getContext("2d", { alpha: false }), viewport }).promise;
-          if (!cancelled) setRendered(true);
-          if (pageNumber === 1) {
-            try {
-              const existing = await idbGet("covers", id);
-              if (!existing) {
-                canvas.toBlob((b) => { if (b) idbPut("covers", id, b).catch(() => {}); }, "image/jpeg", 0.85);
-              }
-            } catch {}
-          }
-        } catch {}
-      })();
-    }, { rootMargin: "240px 0px" });
-    obs.observe(el);
-    return () => { cancelled = true; obs.disconnect(); };
-  }, [pdf, pageNumber, rendered]);
-
-  return (
-    <button
-      ref={boxRef}
-      type="button"
-      className={"thumb-card" + (active ? " on" : "")}
-      aria-current={active ? "page" : undefined}
-      onClick={() => onSelect(pageNumber)}
-    >
-      <div className="thumb-frame">
-        <canvas ref={canvasRef} aria-hidden="true" />
-        {!rendered && <span className="thumb-skel">{pageNumber}</span>}
-      </div>
-      <span className="thumb-num">Page {pageNumber}</span>
-    </button>
-  );
-}
-
-function PageRail({ pdf, numPages, currentPage, onSelect }) {
-  if (!numPages) return null;
-  return (
-    <aside className="reader-rail" aria-label="Book pages">
-      <div className="rail-head">PAGES ({numPages})</div>
-      <div className="rail-scroll">
-        {Array.from({ length: numPages }, (_, i) => i + 1).map((n) => (
-          <PageThumb key={n} pdf={pdf} pageNumber={n} active={n === currentPage} onSelect={onSelect} />
-        ))}
-      </div>
-    </aside>
-  );
-}
-
 const HUMAN_VOICES = [
   { id: "ann", name: "Ann", accent: "US · Warm & natural", color: "#2563EB" },
   { id: "mary", name: "Mary", accent: "UK · Calm & clear", color: "#7C3AED" },
@@ -327,6 +264,7 @@ function Reader() {
   const [seekPage, setSeekPage] = useState(1);
   const [trayWidth, setTrayWidth] = useState(340);
   const [trayCompact, setTrayCompact] = useState(false);
+  const [pageZoom, setPageZoom] = useState(1);
   const dragRef = useRef(null);
 
   function startTrayResize(e) {
@@ -1059,12 +997,19 @@ function Reader() {
       </div>
 
       <div className="reader-stage">
-        {status === "ready" && <PageRail pdf={pdfRef.current} numPages={numPages} currentPage={page} onSelect={(p) => goPage(p)} />}
-        <main ref={textRef} className={"rtext" + (panel === "notes" || panel === "study" ? " pad" : "")}>
+        <main ref={textRef} className={"rtext" + (panel === "notes" || panel === "study" ? " pad" : "") + (pageZoom > 1 ? " zoomed" : "")}>
         {status === "loading" && <p className="muted">Opening your PDF...</p>}
         {error && <p className="err" role="alert">{error}</p>}
+        {status === "ready" && (
+          <div className="reader-zoom-controls" role="group" aria-label="PDF page zoom">
+            <button type="button" aria-label="Zoom out on PDF page" disabled={pageZoom <= 1} onClick={() => setPageZoom((zoom) => Math.max(1, Math.round((zoom - 0.25) * 100) / 100))}>−</button>
+            <output>{Math.round(pageZoom * 100)}%</output>
+            <button type="button" aria-label="Zoom in on PDF page" disabled={pageZoom >= 3} onClick={() => setPageZoom((zoom) => Math.min(3, Math.round((zoom + 0.25) * 100) / 100))}>+</button>
+            {pageZoom > 1 && <button type="button" onClick={() => setPageZoom(1)}>Fit width</button>}
+          </div>
+        )}
         {status === "ready" && pdfRef.current && (
-          <PdfPageView pdf={pdfRef.current} pageNumber={page} paras={paras} activeIdx={idx} activeChunk={chunk} hlEnabled={hl} onSelectPara={(i) => play(page, i, 0)} verses={verses} />
+          <PdfPageView pdf={pdfRef.current} pageNumber={page} paras={paras} activeIdx={idx} activeChunk={chunk} hlEnabled={hl} onSelectPara={(i) => play(page, i, 0)} verses={verses} zoom={pageZoom} />
         )}
         {paras.length === 0 && status === "ready" && !error && (
           <p className="muted" style={{ marginTop: 12 }}>This page has no readable text (a cover, a picture or a scanned page). Use the page arrows to jump to the next page with text.</p>

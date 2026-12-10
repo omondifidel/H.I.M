@@ -240,8 +240,8 @@ export default function Shelves({ kind, docs, sermons, sections, groupList = [],
     );
   };
   const body = (g) => {
-    const list = focus ? g.items : g.items.slice(0, kind === "book" ? 12 : 6);
-    if (kind === "book") return <div className={"sh-shelf" + (focus ? " wrap" : "")}>{list.map((it, n) => <Cover key={it.id} item={it} index={n} color={g.color} arrange={arrange} sections={sections} onSection={onSection} onKind={onKind} groups={groupList} onGroups={onGroups} />)}</div>;
+    const list = focus || kind === "book" ? g.items : g.items.slice(0, 6);
+    if (kind === "book") return <div className="sh-shelf">{list.map((it, n) => <Cover key={it.id} item={it} index={n} color={g.color} arrange={arrange} sections={sections} onSection={onSection} onKind={onKind} groups={groupList} onGroups={onGroups} />)}</div>;
     return <div className="sh-grid">{list.map((it) => (kind === "sermon" && !it.doc ? <SermonCard key={it.id} item={it} color={g.color} />
       : <Row key={it.id} item={it} kind={kind === "sermon" ? "pdf" : kind} color={g.color} arrange={arrange} sections={sections} onSection={onSection} onKind={onKind} groups={groupList} onGroups={onGroups} />))}</div>;
   };
