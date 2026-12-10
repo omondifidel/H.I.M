@@ -597,6 +597,12 @@ body:has(.library-shell){background:var(--bg)}
 .account-apps>.lbl{margin-bottom:2px}
 .account-apps a{display:flex;align-items:center;justify-content:space-between;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);font-size:12px;font-weight:600}
 .account-apps a:hover{border-color:var(--accent);color:var(--accent-text)}
+.password-settings{display:flex;flex-direction:column;gap:10px;margin-top:22px;padding-top:18px;border-top:1px solid var(--line)}
+.password-settings h3{margin:0 0 2px;font-size:15px}
+.password-settings label{display:flex;flex-direction:column;gap:6px;color:var(--muted);font-size:11px;font-weight:600}
+.password-settings .input{height:42px}
+.password-settings .btn{width:100%;margin-top:2px}
+.password-success{margin:0;color:var(--good);font-size:13px;font-weight:600}
 .account-signout{width:100%;margin-top:22px}
 .notes-page{max-width:1180px}
 .notes-title-row{display:flex;align-items:flex-end;justify-content:space-between;gap:15px;margin-top:3px}
@@ -735,11 +741,26 @@ body:has(.library-shell){background:var(--bg)}
   .reader-theme{max-width:68px;padding:0 3px;font-size:10px}
   .rtext{padding:12px 14px 345px}
   .pdf-page{border-radius:10px;margin-bottom:24px}
+  .reader-rail{display:none}
+  .reader-stage .rtext{width:100%;padding:10px 10px 236px!important}
   .rd{font-size:18px;padding:12px}
   .reader-shell .player{min-height:290px;padding:14px 16px calc(17px + env(safe-area-inset-bottom))}
+  .reader-shell .player.right-tray{min-height:0}
   .reader-shell .fab2{right:16px;bottom:310px}
 }
 @media(max-width:560px){
+  .sh-top{gap:12px}
+  .sh-top-right{gap:8px}
+  .sh-streak{align-self:flex-start}
+  .reader-stage .rtext{width:100%;padding:8px 8px 236px!important}
+  .pdf-page{width:100%;max-width:100%;margin:4px auto 18px}
+  .reader-shell .right-tray-dock .player.right-tray{width:min(340px,calc(100vw - 24px));min-height:0;padding:9px 11px 10px}
+  .reader-shell .right-tray-dock .player.right-tray .ctrl{gap:10px}
+  .reader-shell .right-tray-dock .player.right-tray .play{width:46px;height:46px}
+  .reader-shell .right-tray-dock .player.right-tray .pills{gap:5px}
+  .reader-shell .right-tray-dock .player.right-tray .pill{height:32px;padding:0 9px;font-size:10px}
+  .password-settings{gap:12px}
+  .password-settings .input{height:44px}
   .library-shell>.wrap{padding:14px 14px 220px}
   .library-header{margin-bottom:23px}
   .library-shell .title{font-size:29px}
@@ -1446,7 +1467,9 @@ body:has(.library-shell){background:var(--bg)}
 .sh-speed{height:32px;padding:0 12px;border:1px solid var(--line2);border-radius:999px;background:var(--surface);font-size:12px;font-weight:600}
 .more-sheet{display:none}
 @media(max-width:899px){
-  .sh-top-right{align-items:flex-start}
+  .sh-top-right{width:100%;align-items:stretch}
+  .sh-seg{width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:16px}
+  .sh-seg button{min-width:0;height:40px;padding:0 4px;font-size:11px;white-space:nowrap}
   .sh-card{grid-template-columns:1fr;gap:14px;padding:18px}
   .sh-big b{font-size:38px}
   .sh-grid,.sh-cont-row{grid-template-columns:1fr}

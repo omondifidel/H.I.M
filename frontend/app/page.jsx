@@ -9,7 +9,7 @@ import NotificationBell from "../components/NotificationBell";
 import DiaryWorkspace from "../components/DiaryWorkspace";
 import DeepSearch from "../components/DeepSearch";
 import Shelves, { SHELF_KIND } from "../components/Shelves";
-import { extractParagraphs, loadPdfjs } from "../lib/pdfText";
+import { extractParagraphs, isReadablePassage, loadPdfjs, passageQuality } from "../lib/pdfText";
 
 const Icon = ({ d, size = 24, fill }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill={fill ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -64,6 +64,20 @@ function hash(s) {
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   return h;
 }
+
+function choosePassage(candidates, previous) {
+  if (!candidates.length) return null;
+  const distinct = previous
+    ? candidates.filter((candidate) => candidate.text !== previous.text
+      || candidate.title !== previous.title
+      || String(candidate.page) !== String(previous.page))
+    : candidates;
+  const pool = distinct.length ? distinct : candidates;
+  const best = Math.max(...pool.map(({ text }) => passageQuality(text)));
+  const preferred = pool.filter(({ text }) => passageQuality(text) >= best - 10);
+  return preferred[Math.floor(Math.random() * preferred.length)];
+}
+
 const coverJobs = new Map();
 const coverListeners = new Map();
 let activeCoverWorkers = 0;
@@ -503,6 +517,10 @@ function Library({ onLogout, user }) {
   const [bookQuote, setBookQuote] = useState(null);
   const [quoteBusy, setQuoteBusy] = useState(false);
   const [quoteError, setQuoteError] = useState("");
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordMessage, setPasswordMessage] = useState("");
+  const [passwordFields, setPasswordFields] = useState({ current: "", next: "", confirm: "" });
   const [focusSeconds, setFocusSeconds] = useState(25 * 60);
   const [focusDuration, setFocusDuration] = useState(25);
   const [focusDraft, setFocusDraft] = useState("25");
@@ -671,26 +689,27 @@ function Library({ onLogout, user }) {
       let keys = [];
       try {
         keys = (await idbKeys("paras")).filter((key) => {
-          const value = String(key);
-          const separator = value.lastIndexOf(":");
-          return separator > 0 && docById.has(value.slice(0, separator));
+          const match = String(key).match(/^(.+?)(?::v3)?:([0-9]+)$/);
+          return match && docById.has(match[1]);
         });
       } catch {}
-      for (let attempt = 0; attempt < Math.min(20, keys.length); attempt++) {
-        const key = keys.splice(Math.floor(Math.random() * keys.length), 1)[0];
+      const cachedCandidates = [];
+      for (const key of keys.sort(() => Math.random() - 0.5).slice(0, 30)) {
         let paragraphs;
         try { paragraphs = await idbGet("paras", key); } catch { continue; }
-        const options = Array.isArray(paragraphs) ? paragraphs.filter((text) => typeof text === "string" && text.trim().length >= 45) : [];
-        if (options.length) {
-          const [documentId, page] = String(key).split(":");
-          const doc = docById.get(documentId);
-          const text = options[Math.floor(Math.random() * options.length)].replace(/\s+/g, " ").trim();
-          setBookQuote({ text, title: cleanTitle(doc?.title || "Your book"), page });
-          return;
-        }
+        const match = String(key).match(/^(.+?)(?::v3)?:([0-9]+)$/);
+        const doc = match && docById.get(match[1]);
+        const options = Array.isArray(paragraphs) ? paragraphs.filter(isReadablePassage) : [];
+        for (const text of options) cachedCandidates.push({ text: text.replace(/\s+/g, " ").trim(), title: cleanTitle(doc.title), page: match[2] });
+      }
+      const cachedQuote = choosePassage(cachedCandidates, bookQuote);
+      if (cachedQuote) {
+        setBookQuote(cachedQuote);
+        return;
       }
 
       const books = [...docs].sort(() => Math.random() - 0.5);
+      const candidates = [];
       for (const doc of books.slice(0, 3)) {
         let blob = await idbGet("pdfs", doc.id);
         if (!blob) {
@@ -700,20 +719,25 @@ function Library({ onLogout, user }) {
         const pdfjs = await loadPdfjs();
         const pdf = await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
         try {
-          const pageCount = Math.min(pdf.numPages, 5);
-          for (let page = 1; page <= pageCount; page++) {
+          const pageCount = pdf.numPages;
+          const pages = new Set();
+          while (pages.size < Math.min(12, pageCount)) pages.add(1 + Math.floor(Math.random() * pageCount));
+          for (const page of pages) {
             const paragraphs = await extractParagraphs(pdf, page);
-            const options = paragraphs.filter((text) => text.trim().length >= 45);
+            const options = paragraphs.filter(isReadablePassage);
             if (options.length) {
               await idbPut("paras", `${doc.id}:${page}`, paragraphs);
-              const text = options[Math.floor(Math.random() * options.length)].replace(/\s+/g, " ").trim();
-              setBookQuote({ text, title: cleanTitle(doc.title), page });
-              return;
+              for (const text of options) candidates.push({ text: text.replace(/\s+/g, " ").trim(), title: cleanTitle(doc.title), page });
             }
           }
         } finally {
           await pdf.destroy();
         }
+      }
+      const nextQuote = choosePassage(candidates, bookQuote);
+      if (nextQuote) {
+        setBookQuote(nextQuote);
+        return;
       }
       setQuoteError("No readable passages found yet. Try a text-based PDF.");
     } catch (error) {
@@ -721,7 +745,34 @@ function Library({ onLogout, user }) {
     } finally {
       setQuoteBusy(false);
     }
-  }, [docs]);
+  }, [bookQuote, docs]);
+
+  async function changePassword(event) {
+    event.preventDefault();
+    setPasswordError("");
+    setPasswordMessage("");
+    if (passwordFields.next !== passwordFields.confirm) {
+      setPasswordError("The new passwords do not match.");
+      return;
+    }
+    if (passwordFields.next.length < 8) {
+      setPasswordError("Use at least 8 characters for your new password.");
+      return;
+    }
+    setPasswordBusy(true);
+    try {
+      await api("/api/auth/password", {
+        method: "POST",
+        body: { current_password: passwordFields.current, new_password: passwordFields.next },
+      });
+      setPasswordFields({ current: "", next: "", confirm: "" });
+      setPasswordMessage("Your password has been updated.");
+    } catch (error) {
+      setPasswordError(error.message || "Could not update your password.");
+    } finally {
+      setPasswordBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (tab === "library" && docs.length && !quoteAttempted.current) {
@@ -1289,6 +1340,24 @@ function Library({ onLogout, user }) {
                   {user?.role === "admin" && <a href="/admin/">Admin dashboard <Icon size={16} d={P.arrow} /></a>}
                 </div>
               )}
+              <form className="password-settings" onSubmit={changePassword}>
+                <h3>Change password</h3>
+                <label>Current password
+                  <input className="input" type="password" autoComplete="current-password" required value={passwordFields.current}
+                    onChange={(e) => setPasswordFields((fields) => ({ ...fields, current: e.target.value }))} />
+                </label>
+                <label>New password
+                  <input className="input" type="password" autoComplete="new-password" minLength={8} required value={passwordFields.next}
+                    onChange={(e) => setPasswordFields((fields) => ({ ...fields, next: e.target.value }))} />
+                </label>
+                <label>Confirm new password
+                  <input className="input" type="password" autoComplete="new-password" minLength={8} required value={passwordFields.confirm}
+                    onChange={(e) => setPasswordFields((fields) => ({ ...fields, confirm: e.target.value }))} />
+                </label>
+                {passwordError && <p className="err" role="alert">{passwordError}</p>}
+                {passwordMessage && <p className="password-success" role="status">{passwordMessage}</p>}
+                <button className="btn ghost" type="submit" disabled={passwordBusy}>{passwordBusy ? "Updating…" : "Update password"}</button>
+              </form>
               <button className="btn ghost account-signout" onClick={onLogout}>Sign out</button>
             </section>
           </div>

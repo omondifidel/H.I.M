@@ -10,6 +10,11 @@ class Credentials(BaseModel):
     invite_code: str = ""
 
 
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str

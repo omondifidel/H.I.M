@@ -170,3 +170,9 @@ If the answer isn't in the text, the assistant says *"The text doesn't say."* Ru
 | **`The transcription key was rejected`** | Missing, expired, or mistyped `GROQ_API_KEY` in `backend/.env`. | Generate a fresh `gsk_...` key at [console.groq.com/keys](https://console.groq.com/keys), paste it into `backend/.env` without quotes, and restart Uvicorn. |
 | **Audio splitting fails / `ffmpeg not recognized`** | FFmpeg is not installed or VS Code wasn't restarted after installation. | Run `winget install ffmpeg` and restart VS Code. |
 | **Old UI or cached PDF text showing** | Service Worker or IndexedDB cached an older build. | Open Chrome DevTools (`F12`) $\rightarrow$ **Application** $\rightarrow$ **Storage** $\rightarrow$ **Clear site data**, then hard-refresh (`Ctrl + Shift + R`). |
+
+## Keeping a sleeping deployment awake
+
+The **Keep web app awake** GitHub Actions workflow pings the application's health endpoint every ten minutes. In the repository's **Settings → Secrets and variables → Actions → Variables**, add `APP_HEALTH_URL` with the full deployed URL ending in `/api/health` (for example, `https://your-app.example/api/health`). Run the workflow manually once to verify the URL.
+
+Scheduled GitHub Actions runs can be delayed or disabled during long periods of repository inactivity. For more dependable monitoring, configure a free external uptime checker to request the same health URL every ten minutes.

@@ -66,3 +66,29 @@ export async function extractParagraphs(pdf, pageNum) {
   flush();
   return paras;
 }
+
+export function isReadablePassage(text) {
+  const passage = String(text || "").replace(/\s+/g, " ").trim();
+  if (passage.length < 80 || passage.length > 1000) return false;
+  if (/^(?:table\s+of\s+contents|contents|index|glossary|bibliography|references)\b/i.test(passage)) return false;
+  if (/(?:\.{3,}|…{2,}|_{3,})/.test(passage)) return false;
+  if (!/[.!?።]["'”’)\]]*$/u.test(passage)) return false;
+
+  const words = passage.match(/[\p{L}\p{N}]+/gu) || [];
+  const letters = passage.match(/\p{L}/gu) || [];
+  const singleLetterWords = words.filter((word) => /^\p{L}$/u.test(word)).length;
+  const numbers = words.filter((word) => /^\p{N}+$/u.test(word)).length;
+  return words.length >= 12
+    && letters.length >= 50
+    && letters.length / passage.length >= 0.55
+    && numbers / words.length <= 0.2
+    && singleLetterWords / words.length <= 0.3;
+}
+
+export function passageQuality(text) {
+  if (!isReadablePassage(text)) return 0;
+  const length = String(text).trim().length;
+  const lengthScore = length >= 140 && length <= 620 ? 55 : 35;
+  const sentenceCount = (String(text).match(/[.!?።]/gu) || []).length;
+  return lengthScore + (sentenceCount >= 1 && sentenceCount <= 4 ? 25 : 10);
+}

@@ -8,7 +8,7 @@ from app.core.errors import Conflict, Forbidden, Invalid, Unauthorized
 from app.core.security import hash_password, make_token, verify_password
 from app.core.utils import utcnow
 from app.modules.auth.models import Invite, User
-from app.modules.auth.schemas import AuthOut, Credentials, MeOut, UserOut
+from app.modules.auth.schemas import AuthOut, Credentials, MeOut, PasswordChange, UserOut
 
 HOMES = {"library": "/", "transcribe": "/transcribe/"}
 
@@ -77,6 +77,17 @@ def login(db: Session, creds: Credentials) -> AuthOut:
     user.last_login_at = utcnow()
     db.commit()
     return _auth_out(user)
+
+
+def change_password(user: User, change: PasswordChange, db: Session) -> None:
+    if not verify_password(change.current_password, user.pw_hash):
+        raise Unauthorized("Current password is incorrect")
+    if len(change.new_password) < 8:
+        raise Invalid("New password must be at least 8 characters")
+    if change.current_password == change.new_password:
+        raise Invalid("Choose a new password different from your current one")
+    user.pw_hash = hash_password(change.new_password)
+    db.commit()
 
 
 def sync_admins(db: Session) -> None:
