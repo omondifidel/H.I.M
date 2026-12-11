@@ -53,6 +53,13 @@ class Settings:
     s3_secret_key: str = ""
     s3_region: str = "auto"
     token_days: int = 30
+    smtp_host: str = ""
+    smtp_port: int = 465
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_use_ssl: bool = True
+    public_app_url: str = ""
 
 
 def load_settings() -> Settings:
@@ -82,6 +89,13 @@ def load_settings() -> Settings:
         s3_access_key=os.environ.get("S3_ACCESS_KEY", "").strip(),
         s3_secret_key=os.environ.get("S3_SECRET_KEY", "").strip(),
         s3_region=os.environ.get("S3_REGION", "auto").strip() or "auto",
+        smtp_host=os.environ.get("SMTP_HOST", "").strip(),
+        smtp_port=int(os.environ.get("SMTP_PORT", "465")),
+        smtp_username=os.environ.get("SMTP_USERNAME", "").strip(),
+        smtp_password=os.environ.get("SMTP_PASSWORD", ""),
+        smtp_from=os.environ.get("SMTP_FROM", "").strip(),
+        smtp_use_ssl=os.environ.get("SMTP_USE_SSL", "true").strip().lower() in {"1", "true", "yes", "on"},
+        public_app_url=os.environ.get("APP_PUBLIC_URL", "").strip(),
     )
 
 

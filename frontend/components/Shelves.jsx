@@ -1,6 +1,6 @@
 "use client";
 // HIM Library pages (PDFs, Books, Sermons, Study notes): everything grouped by discipleship section, with your progress.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { api } from "../lib/api";
 
@@ -125,51 +125,93 @@ function Cover({ item, color, index, arrange, sections, onSection, onKind, group
   );
 }
 
-function SermonCard({ item, color }) {
+function SermonCard({ item, color, onPlay }) {
+  const [doneLabel, goLabel, newLabel] = KIND.sermon.labels;
+  const cls = item.status === "done" ? "ghost" : item.status === "going" ? "go" : "new";
+  const label = item.status === "done" ? doneLabel : item.status === "going" ? goLabel : newLabel;
   return (
     <div className="sh-row sermon" style={{ "--c": color }}>
-      <Link href={item.href} className="sh-thumb" aria-label={`Play ${item.title}`}>
+      <button type="button" className="sh-thumb" aria-label={`Play ${item.title}`} onClick={() => onPlay(item)}>
         <span className="sh-thumb-play"><Svg size={12} fill d={PLAY} /></span>
         <span className="sh-wave" aria-hidden="true">{[5, 9, 6, 11, 7, 10, 5, 8].map((h, i) => <i key={i} style={{ height: h }} />)}</span>
-      </Link>
+      </button>
       <div className="sh-row-main">
-        <Link href={item.href} className="sh-row-title">{item.title}</Link>
+        <button type="button" className="sh-row-title" onClick={() => onPlay(item)}>{item.title}</button>
         <small>{item.meta}</small>
         <Bar item={item} color={color} />
         <small>{item.state}</small>
       </div>
-      <Action item={item} kind="sermon" />
+      <button type="button" className={"sh-btn " + cls} onClick={() => onPlay(item)}>
+        <Svg size={13} fill d={PLAY} />{label}
+      </button>
     </div>
   );
 }
 
-function MiniPlayer({ item, onPosition }) {
+function MiniPlayer({ item, onPosition, autoPlayToken = 0 }) {
   const audio = useRef(null);
   const saved = useRef(item.position);
+  const handledAutoPlay = useRef(0);
+  const mounted = useRef(true);
+  const loading = useRef(false);
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [now, setNow] = useState(item.position);
   const [rate, setRate] = useState(1);
-  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; if (url) URL.revokeObjectURL(url); };
+  }, [url]);
 
   function save(t) {
     saved.current = t;
     onPosition(item.id, t);
     api(`/api/sermons/${item.id}/position`, { method: "PUT", body: { position: t } }).catch(() => {});
   }
+  const loadAudio = useCallback(async () => {
+    if (loading.current) return;
+    loading.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const blob = await (await api(`/api/transcriptions/${item.id}/listen/audio`, { raw: true })).blob();
+      const objectUrl = URL.createObjectURL(blob);
+      if (!mounted.current) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
+      setUrl(objectUrl);
+      try { localStorage.setItem("last-sermon", item.id); } catch {}
+    } catch (err) {
+      if (mounted.current) setError(err.message || "Could not load this sermon recording.");
+    } finally {
+      loading.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }, [item.id]);
   async function toggle() {
     const a = audio.current;
-    if (url) return a.paused ? a.play().catch(() => {}) : a.pause();
-    setBusy(true);
-    try {
-      // ponytail: whole recording as a blob (the <audio> tag can't send the login token), same as the sermon page
-      const blob = await (await api(`/api/transcriptions/${item.id}/listen/audio`, { raw: true })).blob();
-      setUrl(URL.createObjectURL(blob));
-      try { localStorage.setItem("last-sermon", item.id); } catch {}
-    } catch {}
-    setBusy(false);
+    if (url) {
+      if (a.paused) {
+        try { await a.play(); } catch { setError("Playback could not start. Tap play to try again."); }
+      } else {
+        a.pause();
+      }
+      return;
+    }
+    await loadAudio();
   }
+  useEffect(() => {
+    if (!autoPlayToken || handledAutoPlay.current === autoPlayToken) return;
+    handledAutoPlay.current = autoPlayToken;
+    if (url) {
+      audio.current?.play().catch(() => setError("Playback could not start. Tap play to try again."));
+    } else {
+      loadAudio();
+    }
+  }, [autoPlayToken, loadAudio, url]);
   const skip = (s) => { if (audio.current && url) audio.current.currentTime = Math.max(0, audio.current.currentTime + s); };
   const speed = () => { const r = rate >= 2 ? 1 : rate + 0.25; setRate(r); if (audio.current) audio.current.playbackRate = r; };
 
@@ -188,10 +230,12 @@ function MiniPlayer({ item, onPosition }) {
       <button className="sh-round flip" onClick={() => skip(15)} aria-label="Forward 15 seconds"><Svg size={17} d={AGAIN} /></button>
       <button className="sh-speed" onClick={speed} aria-label="Playback speed">{rate.toFixed(rate % 1 ? 2 : 1)}x</button>
       <audio ref={audio} src={url || undefined}
-        onLoadedMetadata={(e) => { e.currentTarget.currentTime = item.status === "done" ? 0 : now; e.currentTarget.playbackRate = rate; e.currentTarget.play().catch(() => {}); }}
+        onLoadedMetadata={(e) => { e.currentTarget.currentTime = item.status === "done" ? 0 : now; e.currentTarget.playbackRate = rate; e.currentTarget.play().catch(() => setError("Playback could not start. Tap play to try again.")); }}
+        onError={() => setError("Could not play this sermon recording. Please try again.")}
         onPlay={() => setPlaying(true)}
         onPause={(e) => { setPlaying(false); save(e.currentTarget.currentTime); }}
         onTimeUpdate={(e) => { const t = e.currentTarget.currentTime; setNow(t); if (Math.abs(t - saved.current) >= 5) save(t); }} />
+      {error && <span className="sh-player-error" role="alert">{error}</span>}
     </div>
   );
 }
@@ -200,7 +244,17 @@ export default function Shelves({ kind, docs, sermons, sections, groupList = [],
   const [focus, setFocus] = useState("");
   const [arrange, setArrange] = useState(false);
   const [group, setGroup] = useState(""); // show only what is for this group (Warfare: Men...)
-  useEffect(() => { setFocus(""); setArrange(false); setGroup(""); }, [kind]);
+  const [selectedSermonId, setSelectedSermonId] = useState("");
+  const [autoPlayId, setAutoPlayId] = useState("");
+  const [autoPlayRequest, setAutoPlayRequest] = useState(0);
+  useEffect(() => {
+    setFocus("");
+    setArrange(false);
+    setGroup("");
+    setSelectedSermonId("");
+    setAutoPlayId("");
+    setAutoPlayRequest(0);
+  }, [kind]);
   const K = KIND[kind];
   const written = docs.filter((d) => d.kind === kind).map(docItem); // sermons can also be uploaded as PDFs
   const all = kind === "sermon" ? [...sermons.map(sermonItem), ...written] : written;
@@ -221,6 +275,12 @@ export default function Shelves({ kind, docs, sermons, sections, groupList = [],
   const lastId = local(kind === "sermon" ? "last-sermon" : "last");
   const playable = kind === "sermon" ? items.filter((i) => !i.doc) : items; // the mini player only plays recordings
   const resume = playable.find((i) => i.status === "going" && i.id === lastId) || playable.find((i) => i.status === "going") || playable.find((i) => i.status === "new");
+  const selectedSermon = playable.find((item) => item.id === selectedSermonId) || resume;
+  const playSermon = (item) => {
+    setSelectedSermonId(item.id);
+    setAutoPlayId(item.id);
+    setAutoPlayRequest((request) => request + 1);
+  };
   const canArrange = items.some((i) => i.mine);
   const shown = focus ? groups.filter((g) => g.name === focus) : groups;
   // PDFs: open the two sections you are busy in (or the first two); the rest stay as slim rows
@@ -242,7 +302,7 @@ export default function Shelves({ kind, docs, sermons, sections, groupList = [],
   const body = (g) => {
     const list = focus || kind === "book" ? g.items : g.items.slice(0, 6);
     if (kind === "book") return <div className="sh-shelf">{list.map((it, n) => <Cover key={it.id} item={it} index={n} color={g.color} arrange={arrange} sections={sections} onSection={onSection} onKind={onKind} groups={groupList} onGroups={onGroups} />)}</div>;
-    return <div className="sh-grid">{list.map((it) => (kind === "sermon" && !it.doc ? <SermonCard key={it.id} item={it} color={g.color} />
+    return <div className="sh-grid">{list.map((it) => (kind === "sermon" && !it.doc ? <SermonCard key={it.id} item={it} color={g.color} onPlay={playSermon} />
       : <Row key={it.id} item={it} kind={kind === "sermon" ? "pdf" : kind} color={g.color} arrange={arrange} sections={sections} onSection={onSection} onKind={onKind} groups={groupList} onGroups={onGroups} />))}</div>;
   };
 
@@ -276,11 +336,15 @@ export default function Shelves({ kind, docs, sermons, sections, groupList = [],
             {[done, going.length, count("new")].map((n, i) => <div key={i}><b>{n}</b><small>{K.stats[i]}</small></div>)}
           </div>
           {resume && (
-            <Link className="sh-resume" href={resume.href}>
+            kind === "sermon" ? <button type="button" className="sh-resume" onClick={() => playSermon(resume)}>
               <Svg size={15} fill d={PLAY} />
               <span><b>Resume: {resume.title}</b>
                 <small>{kind === "sermon" ? (resume.status === "going" ? `${hm(resume.duration - resume.position)} left` : "Start listening")
                   : resume.pages ? `Page ${resume.last} of ${resume.pages}` : "Start reading"}</small></span>
+            </button> : <Link className="sh-resume" href={resume.href}>
+              <Svg size={15} fill d={PLAY} />
+              <span><b>Resume: {resume.title}</b>
+                <small>{resume.pages ? `Page ${resume.last} of ${resume.pages}` : "Start reading"}</small></span>
             </Link>
           )}
         </div>
@@ -353,7 +417,8 @@ export default function Shelves({ kind, docs, sermons, sections, groupList = [],
         <p className="sh-note">{empty} {empty === 1 ? "section has" : "sections have"} no {K.noun} yet. They will appear here as soon as {K.noun} are added.</p>
       )}
 
-      {kind === "sermon" && resume && <MiniPlayer key={resume.id} item={resume} onPosition={onSermonPosition} />}
+      {kind === "sermon" && selectedSermon && <MiniPlayer key={selectedSermon.id} item={selectedSermon} onPosition={onSermonPosition}
+        autoPlayToken={autoPlayId === selectedSermon.id ? autoPlayRequest : 0} />}
       {(
         <label className="upload" aria-label={focus ? `Add a PDF to ${focus}` : "Add PDF"} title={focus ? `Add a PDF to ${focus}` : "Add PDF"}>
           {busy ? "…" : <Svg size={26} d={<path d="M12 5v14M5 12h14" />} />}

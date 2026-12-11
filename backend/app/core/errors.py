@@ -35,3 +35,7 @@ class TooLarge(AppError):
 
 class Invalid(AppError):
     status_code = 422
+
+
+class ServiceUnavailable(AppError):
+    status_code = 503

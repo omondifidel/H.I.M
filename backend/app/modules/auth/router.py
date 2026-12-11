@@ -5,7 +5,8 @@ from app.core.database import get_db
 from app.modules.auth import service
 from app.modules.auth.deps import current_user
 from app.modules.auth.models import User
-from app.modules.auth.schemas import AuthOut, Credentials, MeOut, PasswordChange
+from app.modules.auth.schemas import (AuthOut, Credentials, MeOut, PasswordChange, PasswordResetComplete,
+                                      PasswordResetRequest, PasswordResetRequested)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -32,3 +33,13 @@ def change_password(
     db: Session = Depends(get_db),
 ):
     service.change_password(user, change, db)
+
+
+@router.post("/password/reset-request", response_model=PasswordResetRequested)
+def request_password_reset(data: PasswordResetRequest, db: Session = Depends(get_db)):
+    return service.request_password_reset(db, data.email)
+
+
+@router.post("/password/reset", status_code=204)
+def reset_password(data: PasswordResetComplete, db: Session = Depends(get_db)):
+    service.reset_password(db, data)

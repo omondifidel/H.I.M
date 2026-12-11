@@ -9,7 +9,7 @@ import NotificationBell from "../components/NotificationBell";
 import DiaryWorkspace from "../components/DiaryWorkspace";
 import DeepSearch from "../components/DeepSearch";
 import Shelves, { SHELF_KIND } from "../components/Shelves";
-import { extractParagraphs, isReadablePassage, loadPdfjs, passageQuality } from "../lib/pdfText";
+import { loadPdfjs } from "../lib/pdfText";
 
 const Icon = ({ d, size = 24, fill }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill={fill ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -63,19 +63,6 @@ function hash(s) {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   return h;
-}
-
-function choosePassage(candidates, previous) {
-  if (!candidates.length) return null;
-  const distinct = previous
-    ? candidates.filter((candidate) => candidate.text !== previous.text
-      || candidate.title !== previous.title
-      || String(candidate.page) !== String(previous.page))
-    : candidates;
-  const pool = distinct.length ? distinct : candidates;
-  const best = Math.max(...pool.map(({ text }) => passageQuality(text)));
-  const preferred = pool.filter(({ text }) => passageQuality(text) >= best - 10);
-  return preferred[Math.floor(Math.random() * preferred.length)];
 }
 
 const coverJobs = new Map();
@@ -302,10 +289,12 @@ function AuthForm({ onDone }) {
   const [show, setShow] = useState(false);
   const [errs, setErrs] = useState({});
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [shake, setShake] = useState(false);
   const [theme, setTheme] = useState("light");
   const reg = mode === "register";
+  const forgot = mode === "forgot";
   const st = strength(password);
 
   useEffect(() => { setTheme(getTheme()); }, []);
@@ -323,20 +312,27 @@ function AuthForm({ onDone }) {
     setMode(m);
     setErrs({});
     setError("");
+    setNotice("");
   }
 
   async function submit(e) {
     e.preventDefault();
     setError("");
+    setNotice("");
     const v = {};
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) v.email = "Enter a valid email address.";
-    if (!password) v.password = "Enter your password.";
-    else if (reg && password.length < 8) v.password = "Use at least 8 characters.";
+    if (!forgot && !password) v.password = "Enter your password.";
+    else if (!forgot && reg && password.length < 8) v.password = "Use at least 8 characters.";
     if (reg && !invite.trim()) v.invite = "Enter your invite code.";
     setErrs(v);
     if (Object.keys(v).length) { wiggle(); return; }
     setBusy(true);
     try {
+      if (forgot) {
+        const res = await api("/api/auth/password/reset-request", { method: "POST", body: { email } });
+        setNotice(res.message);
+        return;
+      }
       const res = await api(`/api/auth/${mode}`, { method: "POST", body: { email, password, invite_code: invite } });
       setSession(res);
       onDone(res.home);
@@ -345,8 +341,9 @@ function AuthForm({ onDone }) {
       else if (err.status === 409) setErrs({ email: err.message });
       else setError(err.message);
       wiggle();
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   return (
@@ -407,12 +404,12 @@ function AuthForm({ onDone }) {
         )}
 
         <div>
-          <h1 className="ah only-m">{reg ? "Join with your invite code" : "Your PDFs, read to you."}</h1>
-          <h1 className="ah only-d">Listen to everything you read.</h1>
+          <h1 className="ah only-m">{reg ? "Join with your invite code" : forgot ? "Reset your password" : "Your PDFs, read to you."}</h1>
+          <h1 className="ah only-d">{forgot ? "Reset your password" : "Listen to everything you read."}</h1>
           <p className="as only-m" style={{ marginTop: 12 }}>
-            {reg ? "Create your account and start listening in under a minute." : "Sign in to pick up right where you stopped listening."}
+            {reg ? "Create your account and start listening in under a minute." : forgot ? "We’ll email you a secure link if that address has an account." : "Sign in to pick up right where you stopped listening."}
           </p>
-          <p className="as only-d" style={{ marginTop: 16 }}>Upload a PDF, press play, and let it read to you while you write notes beside it.</p>
+          <p className="as only-d" style={{ marginTop: 16 }}>{forgot ? "We’ll email you a secure, one-time link if that address has an account." : "Upload a PDF, press play, and let it read to you while you write notes beside it."}</p>
         </div>
 
         <div className="feats">
@@ -428,12 +425,12 @@ function AuthForm({ onDone }) {
 
       <section className="formside">
         <form className={"formbox" + (shake ? " shake" : "")} onSubmit={submit} noValidate>
-          <h2 className="fh only-d">{reg ? "Create your account" : "Welcome back"}</h2>
-          <p className="muted only-d" style={{ margin: "-6px 0 6px" }}>{reg ? "Use the invite code you were given." : "Sign in to your library."}</p>
-          <div className="seg only-d" role="group" aria-label="Sign in or create account">
+          <h2 className="fh only-d">{reg ? "Create your account" : forgot ? "Forgot password" : "Welcome back"}</h2>
+          <p className="muted only-d" style={{ margin: "-6px 0 6px" }}>{reg ? "Use the invite code you were given." : forgot ? "We’ll send a one-time reset link to your email." : "Sign in to your library."}</p>
+          {!forgot && <div className="seg only-d" role="group" aria-label="Sign in or create account">
             <button type="button" className={!reg ? "on" : ""} aria-pressed={!reg} onClick={() => switchMode("login")}>Sign in</button>
             <button type="button" className={reg ? "on" : ""} aria-pressed={reg} onClick={() => switchMode("register")}>Create account</button>
-          </div>
+          </div>}
 
           <div>
             <label className={"fld" + (errs.email ? " bad" : "")}>
@@ -443,24 +440,25 @@ function AuthForm({ onDone }) {
             {errs.email && <div className="ferr" role="alert">{errs.email}</div>}
           </div>
 
-          <div>
-            <label className={"fld" + (errs.password ? " bad" : "")}>
-              <Icon size={20} d={P.lock} />
-              <input type={show ? "text" : "password"} autoComplete={reg ? "new-password" : "current-password"} placeholder={reg ? "Password (8+ characters)" : "Password"} aria-label="Password" aria-invalid={!!errs.password} value={password} onChange={(e) => setPassword(e.target.value)} />
-              <button type="button" className="eye" aria-label={show ? "Hide password" : "Show password"} aria-pressed={show} onClick={() => setShow(!show)}>
-                <Icon size={20} d={show ? P.eyeOff : P.eye} />
-              </button>
-            </label>
-            {errs.password && <div className="ferr" role="alert">{errs.password}</div>}
-            <div className={"col" + (reg && password ? " open" : "")}>
-              <div>
-                <div className="meter" aria-live="polite">
-                  {[1, 2, 3, 4].map((n) => <i key={n} className={n <= st.score ? "on s" + st.score : ""} />)}
-                  <span className={"s" + st.score}>{st.label}</span>
+          {!forgot && <div>
+              <label className={"fld" + (errs.password ? " bad" : "")}>
+                <Icon size={20} d={P.lock} />
+                <input type={show ? "text" : "password"} autoComplete={reg ? "new-password" : "current-password"} placeholder={reg ? "Password (8+ characters)" : "Password"} aria-label="Password" aria-invalid={!!errs.password} value={password} onChange={(e) => setPassword(e.target.value)} />
+                <button type="button" className="eye" aria-label={show ? "Hide password" : "Show password"} aria-pressed={show} onClick={() => setShow(!show)}>
+                  <Icon size={20} d={show ? P.eyeOff : P.eye} />
+                </button>
+              </label>
+              {errs.password && <div className="ferr" role="alert">{errs.password}</div>}
+              <div className={"col" + (reg && password ? " open" : "")}>
+                <div>
+                  <div className="meter" aria-live="polite">
+                    {[1, 2, 3, 4].map((n) => <i key={n} className={n <= st.score ? "on s" + st.score : ""} />)}
+                    <span className={"s" + st.score}>{st.label}</span>
+                  </div>
                 </div>
               </div>
-            </div>
-          </div>
+              {!reg && <button type="button" className="forgot-link" onClick={() => switchMode("forgot")}>Forgot password?</button>}
+            </div>}
 
           <div className={"col" + (reg ? " open" : "")}>
             <div>
@@ -473,20 +471,25 @@ function AuthForm({ onDone }) {
           </div>
 
           <button className="cta" disabled={busy}>
-            {busy ? <><span className="spin" />{reg ? "Creating account..." : "Signing in..."}</> : <>{reg ? "Create account" : "Sign in"}<Icon size={20} d={P.arrow} /></>}
+            {busy ? <><span className="spin" />{forgot ? "Sending link..." : reg ? "Creating account..." : "Signing in..."}</> : <>{forgot ? "Send reset link" : reg ? "Create account" : "Sign in"}<Icon size={20} d={P.arrow} /></>}
           </button>
           {error && <div className="err" role="alert" style={{ margin: 0 }}>{error}</div>}
+          {notice && <div className="reset-notice" role="status">{notice}</div>}
 
-          <button type="button" className="alt only-m" onClick={() => switchMode(reg ? "login" : "register")}>
-            {reg ? "Back to sign in" : "I have an invite code"}
-          </button>
-          <p className="muted sm only-d" style={{ margin: "6px 0 0", textAlign: "center" }}>Invite only. Ask the person who shared this app for a code.</p>
+          {forgot ? (
+            <button type="button" className="alt" onClick={() => switchMode("login")}>Back to sign in</button>
+          ) : (
+            <button type="button" className="alt only-m" onClick={() => switchMode(reg ? "login" : "register")}>
+              {reg ? "Back to sign in" : "I have an invite code"}
+            </button>
+          )}
+          {reg && <p className="muted sm only-d" style={{ margin: "6px 0 0", textAlign: "center" }}>Invite only. Ask the person who shared this app for a code.</p>}
 
-          <div className="chips3 only-m">
+          {!forgot && <div className="chips3 only-m">
             <span><Icon size={16} d={P.download} />Works offline</span>
             <span><Icon size={16} d={P.pencil} />Notes that sync</span>
             <span><Icon size={16} d={P.mic} />Choose your voice</span>
-          </div>
+          </div>}
         </form>
       </section>
     </div>
@@ -685,67 +688,15 @@ function Library({ onLogout, user }) {
     setQuoteBusy(true);
     setQuoteError("");
     try {
-      const docById = new Map(docs.map((doc) => [String(doc.id), doc]));
-      let keys = [];
-      try {
-        keys = (await idbKeys("paras")).filter((key) => {
-          const match = String(key).match(/^(.+?)(?::v3)?:([0-9]+)$/);
-          return match && docById.has(match[1]);
-        });
-      } catch {}
-      const cachedCandidates = [];
-      for (const key of keys.sort(() => Math.random() - 0.5).slice(0, 30)) {
-        let paragraphs;
-        try { paragraphs = await idbGet("paras", key); } catch { continue; }
-        const match = String(key).match(/^(.+?)(?::v3)?:([0-9]+)$/);
-        const doc = match && docById.get(match[1]);
-        const options = Array.isArray(paragraphs) ? paragraphs.filter(isReadablePassage) : [];
-        for (const text of options) cachedCandidates.push({ text: text.replace(/\s+/g, " ").trim(), title: cleanTitle(doc.title), page: match[2] });
-      }
-      const cachedQuote = choosePassage(cachedCandidates, bookQuote);
-      if (cachedQuote) {
-        setBookQuote(cachedQuote);
-        return;
-      }
-
-      const books = [...docs].sort(() => Math.random() - 0.5);
-      const candidates = [];
-      for (const doc of books.slice(0, 3)) {
-        let blob = await idbGet("pdfs", doc.id);
-        if (!blob) {
-          const response = await api(`/api/documents/${doc.id}/file`, { raw: true });
-          blob = await response.blob();
-        }
-        const pdfjs = await loadPdfjs();
-        const pdf = await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
-        try {
-          const pageCount = pdf.numPages;
-          const pages = new Set();
-          while (pages.size < Math.min(12, pageCount)) pages.add(1 + Math.floor(Math.random() * pageCount));
-          for (const page of pages) {
-            const paragraphs = await extractParagraphs(pdf, page);
-            const options = paragraphs.filter(isReadablePassage);
-            if (options.length) {
-              await idbPut("paras", `${doc.id}:${page}`, paragraphs);
-              for (const text of options) candidates.push({ text: text.replace(/\s+/g, " ").trim(), title: cleanTitle(doc.title), page });
-            }
-          }
-        } finally {
-          await pdf.destroy();
-        }
-      }
-      const nextQuote = choosePassage(candidates, bookQuote);
-      if (nextQuote) {
-        setBookQuote(nextQuote);
-        return;
-      }
-      setQuoteError("No readable passages found yet. Try a text-based PDF.");
+      const exclude = bookQuote?.key ? `?exclude_key=${encodeURIComponent(bookQuote.key)}` : "";
+      const passage = await api(`/api/documents/passage${exclude}`);
+      setBookQuote({ ...passage, title: cleanTitle(passage.title) });
     } catch (error) {
       setQuoteError(error.message || "Could not find a passage in your books.");
     } finally {
       setQuoteBusy(false);
     }
-  }, [bookQuote, docs]);
+  }, [bookQuote?.key, docs.length]);
 
   async function changePassword(event) {
     event.preventDefault();

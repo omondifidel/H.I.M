@@ -241,6 +241,85 @@ function PdfPageView({ pdf, pageNumber, paras, activeIdx, activeChunk, hlEnabled
   );
 }
 
+function PageThumb({ pdf, pageNumber, active, onSelect }) {
+  const boxRef = useRef(null);
+  const canvasRef = useRef(null);
+  const [rendered, setRendered] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box || !pdf) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setFailed(true);
+      return;
+    }
+    let cancelled = false;
+    setRendered(false);
+    setFailed(false);
+
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      (async () => {
+        try {
+          const page = await pdf.getPage(pageNumber);
+          if (cancelled || !canvasRef.current) return;
+          const base = page.getViewport({ scale: 1 });
+          const viewport = page.getViewport({ scale: 116 / base.width });
+          const canvas = canvasRef.current;
+          const context = canvas.getContext("2d", { alpha: false });
+          if (!context) throw new Error("Could not create a page preview canvas.");
+          canvas.width = Math.ceil(viewport.width);
+          canvas.height = Math.ceil(viewport.height);
+          await page.render({ canvasContext: context, viewport }).promise;
+          if (!cancelled) setRendered(true);
+        } catch (error) {
+          if (!cancelled) {
+            console.error(`Could not render preview for page ${pageNumber}.`, error);
+            setFailed(true);
+          }
+        }
+      })();
+    }, { rootMargin: "240px 0px" });
+    observer.observe(box);
+    return () => { cancelled = true; observer.disconnect(); };
+  }, [pdf, pageNumber]);
+
+  return (
+    <button
+      ref={boxRef}
+      type="button"
+      className={"thumb-card" + (active ? " on" : "")}
+      aria-current={active ? "page" : undefined}
+      onClick={() => onSelect(pageNumber)}
+    >
+      <div className="thumb-frame">
+        <canvas ref={canvasRef} aria-hidden="true" />
+        {!rendered && <span className="thumb-skel">{failed ? "Preview unavailable" : pageNumber}</span>}
+      </div>
+      <span className="thumb-num">Page {pageNumber}</span>
+    </button>
+  );
+}
+
+function PageRail({ pdf, numPages, currentPage, onSelect }) {
+  const railRef = useRef(null);
+  useEffect(() => {
+    railRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+  }, [currentPage]);
+  if (!numPages) return null;
+  return (
+    <aside className="reader-rail" aria-label="Book pages">
+      <div className="rail-head">PAGES ({numPages})</div>
+      <div className="rail-scroll" ref={railRef}>
+        {Array.from({ length: numPages }, (_, index) => index + 1).map((number) => (
+          <PageThumb key={number} pdf={pdf} pageNumber={number} active={number === currentPage} onSelect={onSelect} />
+        ))}
+      </div>
+    </aside>
+  );
+}
 
 const HUMAN_VOICES = [
   { id: "ann", name: "Ann", accent: "US · Warm & natural", color: "#2563EB" },
@@ -997,6 +1076,7 @@ function Reader() {
       </div>
 
       <div className="reader-stage">
+        {status === "ready" && <PageRail pdf={pdfRef.current} numPages={numPages} currentPage={page} onSelect={(nextPage) => goPage(nextPage)} />}
         <main ref={textRef} className={"rtext" + (panel === "notes" || panel === "study" ? " pad" : "") + (pageZoom > 1 ? " zoomed" : "")}>
         {status === "loading" && <p className="muted">Opening your PDF...</p>}
         {error && <p className="err" role="alert">{error}</p>}

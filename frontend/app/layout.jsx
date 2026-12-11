@@ -16,6 +16,7 @@ export const metadata = {
 export const viewport = { width: "device-width", initialScale: 1, themeColor: "#F3F8FD", colorScheme: "light" };
 
 const themeScript = `try{
+  if((window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches)||window.navigator.standalone)document.documentElement.classList.add("is-standalone");
   var raw=localStorage.getItem("theme");
   var map={light:"bluewhite",pure:"bluewhite",sky:"bluewhite",mint:"greenpurple",parchment:"sepia"};
   var t=map[raw]||raw;

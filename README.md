@@ -51,7 +51,18 @@ STORAGE_DIR=./storage
 STORAGE_BACKEND=local
 MAX_UPLOAD_MB=100
 CORS_ORIGINS=http://localhost:3000,http://localhost:3001,http://localhost:3002
+
+# Password reset email (required for "Forgot password" links)
+APP_PUBLIC_URL=https://h-i-m.ethiodeploy.app
+SMTP_HOST=smtp.your-email-provider.example
+SMTP_PORT=465
+SMTP_USERNAME=your-smtp-user
+SMTP_PASSWORD=your-smtp-app-password
+SMTP_FROM=HIM Library <no-reply@example.com>
+SMTP_USE_SSL=true
 ```
+
+Configure these password-reset variables in EthioDeploy as environment variables. Use your email provider's SMTP host, port, and credentials; keep `SMTP_PASSWORD` private. For a provider that requires STARTTLS on port 587, set `SMTP_PORT=587` and `SMTP_USE_SSL=false`. The reset link is single-use and expires after 30 minutes. Password reset remains unavailable until SMTP and `APP_PUBLIC_URL` are configured.
 
 ### B. Frontends (`frontend/.env.local`, `frontend-admin/.env.local`, `frontend-stt/.env.local`)
 In **all three** frontend folders, create `.env.local` (from `.env.local.example`) and leave `NEXT_PUBLIC_API_URL` **blank** so all screens send requests to the same origin (`http://127.0.0.1:8000`) without CORS errors:

@@ -1,4 +1,5 @@
 import datetime as dt
+import hashlib
 import uuid
 from pathlib import Path
 from typing import Optional
@@ -14,8 +15,10 @@ from app.core.utils import as_utc, utcnow
 from app.modules.auth.groups import group_ids_for
 from app.modules.auth.models import User
 from app.modules.library.models import BOOK_PAGES, DOC_TYPES, GROUPS, SECTION_NAMES, Document, DocumentProgress, DocumentShare, Note
-from app.modules.library.schemas import DocumentOut, DocumentPatch, NoteIn, ProgressIn
+from app.modules.library.passages import choose_passage, passages_from_page
+from app.modules.library.schemas import DocumentOut, DocumentPatch, NoteIn, PassageOut, ProgressIn
 from app.modules.search import index as search_index
+from app.modules.search.models import SearchChunk
 from app.modules.usage import service as usage
 
 
@@ -82,6 +85,59 @@ def list_documents(db: Session, user: User) -> list[DocumentOut]:
             row = progress.get(doc.id)
             out.append(_out(doc, row.last_page if row else 1, row.last_paragraph if row else 0, True))
     return out
+
+
+def discover_passage(db: Session, user: User, exclude_key: str = "") -> PassageOut:
+    """Choose an encouraging passage from indexed pages across the reader's whole library."""
+    documents = list_documents(db, user)
+    document_ids = [doc.id for doc in documents]
+    if not document_ids:
+        raise NotFound("Add a book to your library before discovering a passage.")
+
+    titles = {doc.id: doc.title for doc in documents}
+    sampled = (
+        select(
+            SearchChunk.source_id.label("document_id"),
+            SearchChunk.title.label("title"),
+            SearchChunk.page.label("page"),
+            SearchChunk.text.label("text"),
+            func.row_number().over(
+                partition_by=SearchChunk.source_id,
+                order_by=func.random(),
+            ).label("sample_number"),
+        )
+        .where(
+            SearchChunk.kind == "book",
+            SearchChunk.source_id.in_(document_ids),
+            SearchChunk.page > 0,
+            SearchChunk.text != "",
+        )
+        .subquery()
+    )
+    rows = db.execute(
+        select(sampled.c.document_id, sampled.c.title, sampled.c.page, sampled.c.text)
+        .where(sampled.c.sample_number <= 12)
+        .order_by(sampled.c.document_id, sampled.c.page)
+    ).all()
+
+    candidates = []
+    for row in rows:
+        for text in passages_from_page(row.text):
+            key = hashlib.sha256(
+                f"{row.document_id}:{row.page}:{text}".encode("utf-8")
+            ).hexdigest()
+            candidates.append({
+                "document_id": row.document_id,
+                "title": row.title or titles[row.document_id],
+                "page": row.page,
+                "text": text,
+                "key": key,
+            })
+
+    selected = choose_passage(candidates, exclude_key)
+    if selected is None:
+        raise NotFound("No readable passages are indexed yet. Your books may still be loading; try again shortly.")
+    return PassageOut(**selected)
 
 
 def check_section(section: str) -> str:

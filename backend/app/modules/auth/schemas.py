@@ -1,7 +1,7 @@
 import datetime as dt
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Credentials(BaseModel):
@@ -13,6 +13,19 @@ class Credentials(BaseModel):
 class PasswordChange(BaseModel):
     current_password: str
     new_password: str
+
+
+class PasswordResetRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+
+
+class PasswordResetComplete(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class PasswordResetRequested(BaseModel):
+    message: str
 
 
 class UserOut(BaseModel):

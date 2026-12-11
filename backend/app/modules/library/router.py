@@ -10,7 +10,7 @@ from app.modules.auth.deps import current_user, require_app
 from app.modules.auth.models import User
 from app.modules.library import service
 from app.modules.library.models import GROUPS, SECTIONS
-from app.modules.library.schemas import DocumentOut, DocumentPatch, NoteIn, NoteOut, ProgressIn
+from app.modules.library.schemas import DocumentOut, DocumentPatch, NoteIn, NoteOut, PassageOut, ProgressIn
 
 router = APIRouter(prefix="/api", tags=["library"])
 library_user = require_app("library")
@@ -31,6 +31,11 @@ def groups(user: User = Depends(current_user)):
 @router.get("/documents", response_model=list[DocumentOut])
 def list_documents(user: User = Depends(library_user), db: Session = Depends(get_db)):
     return service.list_documents(db, user)
+
+
+@router.get("/documents/passage", response_model=PassageOut)
+def discover_passage(exclude_key: str = "", user: User = Depends(library_user), db: Session = Depends(get_db)):
+    return service.discover_passage(db, user, exclude_key)
 
 
 @router.post("/documents", response_model=DocumentOut)

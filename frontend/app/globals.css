@@ -1004,17 +1004,28 @@ body:has(.library-shell){background:var(--bg)}
 .notif-kind.k-rem{background:var(--hl);color:var(--accent-text)}
 
 /* ---------- Reader Right Resizable Sound Tray ---------- */
-.reader-stage{display:block;width:100%;max-width:1440px;margin:0 auto}
-.reader-stage .rtext{flex:1;min-width:0;margin:0 auto;padding-bottom:140px!important}
+.reader-stage{display:flex;align-items:flex-start;justify-content:center;gap:14px;width:100%;max-width:1440px;min-width:0;margin:0 auto}
+.reader-stage .rtext{flex:1;min-width:0;margin:0;padding-bottom:140px!important}
 .reader-stage .rtext.zoomed{overflow-x:auto}
-.reader-zoom-controls{display:flex;align-items:center;justify-content:flex-end;gap:7px;width:min(100%,850px);margin:0 auto 10px}
-.reader-zoom-controls button{height:36px;min-width:38px;padding:0 10px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);font-size:16px;font-weight:700}
+.reader-rail{display:none}
+.reader-zoom-controls{display:flex;align-items:center;justify-content:center;gap:3px;width:max-content;max-width:100%;margin:0 auto 8px;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--surface);box-shadow:0 4px 14px rgba(15,23,42,.08)}
+.reader-zoom-controls button{height:30px;min-width:32px;padding:0 8px;border:0;border-radius:999px;background:var(--surface2);font-size:15px;font-weight:700}
 .reader-zoom-controls button:disabled{opacity:.45;cursor:default}
-.reader-zoom-controls output{min-width:44px;color:var(--muted);font-size:12px;text-align:center}
+.reader-zoom-controls output{min-width:40px;color:var(--muted);font-size:11px;font-weight:700;text-align:center}
 .reader-shell .pdf-page.zoomed{max-width:none;margin-left:0;margin-right:0}
 .reader-shell .pdf-page{touch-action:pan-x pan-y pinch-zoom}
 
 @media(min-width:900px){
+  .reader-rail{position:sticky;top:66px;display:flex;flex:0 0 124px;flex-direction:column;height:calc(100vh - 82px);max-height:calc(100vh - 82px);overflow:hidden;border:1px solid var(--line);border-radius:16px;background:var(--surface)}
+  .rail-head{flex:none;padding:11px 9px;border-bottom:1px solid var(--line);color:var(--muted);font-size:10px;font-weight:800;letter-spacing:.8px;text-align:center}
+  .rail-scroll{display:flex;flex:1;min-height:0;flex-direction:column;align-items:center;gap:10px;overflow-y:auto;padding:10px 7px}
+  .thumb-card{display:flex;flex:none;width:100%;flex-direction:column;align-items:center;gap:4px;padding:5px;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--muted);cursor:pointer}
+  .thumb-card:hover,.thumb-card.on{border-color:var(--accent);background:var(--hl);color:var(--text)}
+  .thumb-frame{position:relative;display:grid;place-items:center;width:100%;min-height:94px;overflow:hidden;border:1px solid var(--line);border-radius:5px;background:var(--surface2)}
+  .thumb-frame canvas{display:block;width:100%;height:auto}
+  .thumb-skel{position:absolute;inset:0;display:grid;place-items:center;padding:4px;color:var(--muted);font-size:10px;text-align:center}
+  .thumb-num{font-size:10px;font-weight:600}
+  .reader-stage .rtext{max-width:720px}
   .reader-shell .player.right-tray{
     left:auto;right:20px;bottom:20px;transform:none;
     width:var(--tray-w,340px);min-height:0;
@@ -1093,6 +1104,11 @@ body:has(.library-shell){background:var(--bg)}
   .reader-shell .reader-theme,
   .reader-shell textarea{font-size:16px}
   .reader-stage .rtext{width:100%;max-width:100%;padding:10px 10px 230px!important}
+  .reader-stage{gap:0}
+  .reader-zoom-controls{gap:2px;margin:0 auto 5px;padding:2px}
+  .reader-zoom-controls button{height:28px;min-width:30px;padding:0 7px;font-size:14px}
+  .reader-zoom-controls output{min-width:36px;font-size:10px}
+  .reader-rail{display:none!important}
   .reader-shell .player.right-tray{
     left:auto;right:12px;bottom:12px;transform:none;
     width:min(336px,calc(100vw - 24px));min-height:0;
@@ -1415,6 +1431,7 @@ body:has(.library-shell){background:var(--bg)}
 .sh-tile{display:grid;place-items:center;width:34px;height:40px;flex:none;border-left:3px solid var(--c);border-radius:8px;background:color-mix(in srgb,var(--c) 12%,var(--surface));color:var(--c)}
 .sh-row-main{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
 .sh-row-title{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh-row-main button.sh-row-title{align-self:flex-start;max-width:100%;padding:0;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
 .sh-row-main small{color:var(--muted);font-size:11px}
 .sh-row-main .sh-bar{margin-top:4px}
 .sh-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;height:32px;padding:0 14px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
@@ -1642,5 +1659,51 @@ body:has(.library-shell){background:var(--bg)}
 .mem-list .nc{display:flex;align-items:center;gap:10px}
 @media(max-width:899px){
   .reflect-toast{bottom:150px}
-  .study-sheet{height:min(84vh,720px)}
+  .study-sheet{height:auto;max-height:min(64vh,560px)}
+}
+
+/* Password reset */
+.forgot-link{align-self:flex-end;margin-top:8px;padding:4px 0;border:0;background:none;color:var(--accent-text);font-size:13px;font-weight:600;cursor:pointer}
+.reset-notice{padding:12px 14px;border:1px solid var(--good);border-radius:14px;background:var(--goodbg);color:var(--good);font-size:13px;line-height:1.45}
+.reset-page{display:grid;min-height:100vh;place-items:center;padding:24px;background:radial-gradient(ellipse at top,var(--hl),transparent 55%),var(--bg)}
+.reset-card{display:flex;width:min(440px,100%);flex-direction:column;gap:14px;padding:clamp(22px,6vw,36px);border:1px solid var(--line);border-radius:24px;background:var(--surface);box-shadow:var(--shadow)}
+.reset-brand{width:max-content;margin-bottom:12px;color:var(--accent-text);font-size:14px;font-weight:800}
+.reset-card h1{font-family:Georgia,"Times New Roman",serif;font-size:30px;line-height:1.1;letter-spacing:-.6px}
+.reset-card>p{margin:0;color:var(--muted);font-size:14px;line-height:1.5}
+.reset-form{display:flex;flex-direction:column;gap:13px}
+.reset-form label{display:flex;flex-direction:column;gap:6px;color:var(--muted);font-size:12px;font-weight:600}
+.reset-form input{height:48px;min-width:0;padding:0 13px;border:1px solid var(--line2);border-radius:13px;background:var(--bg);color:var(--text);font-size:16px}
+.reset-form input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.reset-card .cta{width:100%;text-decoration:none}
+.reset-back{display:flex;align-items:center;justify-content:center;text-decoration:none}
+.reset-mark{display:grid;width:44px;height:44px;place-items:center;border-radius:50%;background:var(--goodbg);color:var(--good);font-size:23px;font-weight:800}
+
+/* Keep the books shelf inside the responsive library column. */
+.library-shell,.library-shell>.wrap,.shelves,.sh-section,.sh-shelf,.sh-book{min-width:0}
+.library-shell{width:100%}
+.library-shell>.wrap,.shelves{width:100%}
+.sh-shelf{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+.sh-resume{width:100%;border:0;text-align:left;font:inherit;cursor:pointer}
+.sh-thumb{padding:0;border:0;color:var(--text);cursor:pointer}
+.sh-player-error{position:absolute;right:10px;bottom:calc(100% + 6px);max-width:min(360px,calc(100vw - 24px));padding:8px 11px;border:1px solid var(--danger);border-radius:11px;background:var(--surface);color:var(--danger);font-size:11px;box-shadow:var(--shadow)}
+.study-sheet .study-body{padding:3px 2px 12px;overscroll-behavior:contain}
+.study-sheet .study-list{padding:0;list-style:none}
+.study-sheet .study-list li{padding:10px 12px;border:1px solid var(--line);border-radius:13px;background:var(--surface2);line-height:1.5}
+.study-sheet .reflect-q{display:flex;flex-direction:column;gap:7px;font-size:13px;font-weight:600;line-height:1.4}
+.study-sheet .reflect-q .noteArea{height:88px;border-color:var(--line2);background:var(--bg)}
+.study-sheet .seg{flex:none}
+.study-sheet .seg button{min-height:38px}
+
+@media(min-width:900px){
+  .reader-rail{order:0}
+}
+@media(max-width:899px){
+  .sh-shelf{grid-template-columns:repeat(auto-fit,minmax(min(132px,100%),1fr));gap:10px}
+  .sh-cover{height:clamp(156px,52vw,190px);padding:12px 10px}
+  .library-shell>.wrap{padding-left:max(14px,env(safe-area-inset-left));padding-right:max(14px,env(safe-area-inset-right))}
+  .study-sheet .reflect-q .noteArea{height:78px}
+}
+.is-standalone .reader-rail{display:none!important}
+@media(display-mode:standalone){
+  .reader-rail{display:none!important}
 }

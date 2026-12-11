@@ -20,6 +20,14 @@ class DocumentOut(BaseModel):
     kind: str = "pdf"  # "pdf" (short teaching), "book" (more than BOOK_PAGES pages), "sermon" or "notes"
 
 
+class PassageOut(BaseModel):
+    document_id: str
+    title: str
+    page: int
+    text: str
+    key: str
+
+
 class DocumentPatch(BaseModel):
     section: Optional[str] = None
     author: Optional[str] = None
