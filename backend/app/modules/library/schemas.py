@@ -1,7 +1,7 @@
 import datetime as dt
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class DocumentOut(BaseModel):
@@ -13,11 +13,13 @@ class DocumentOut(BaseModel):
     last_page: int
     last_paragraph: int
     shared: bool = False  # true when somebody else owns it and shared it with you
+    shared_groups: list[str] = Field(default_factory=list)
     section: str = ""
     groups: list[str] = []
     pages: int = 0  # 0 = not read yet
     author: str = ""
     kind: str = "pdf"  # "pdf" (short teaching), "book" (more than BOOK_PAGES pages), "sermon" or "notes"
+    format: str = "pdf"
 
 
 class PassageOut(BaseModel):

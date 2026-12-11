@@ -3,6 +3,7 @@ import hashlib
 import uuid
 from pathlib import Path
 from typing import Optional
+from zipfile import BadZipFile
 
 from fastapi import UploadFile
 from sqlalchemy import and_, delete, func, or_, select
@@ -13,7 +14,7 @@ from app.core.errors import BadRequest, Invalid, NotFound, TooLarge
 from app.core.storage import get_storage
 from app.core.utils import as_utc, utcnow
 from app.modules.auth.groups import group_ids_for
-from app.modules.auth.models import User
+from app.modules.auth.models import Group, User
 from app.modules.library.models import BOOK_PAGES, DOC_TYPES, GROUPS, SECTION_NAMES, Document, DocumentProgress, DocumentShare, Note
 from app.modules.library.passages import choose_passage, passages_from_page
 from app.modules.library.schemas import DocumentOut, DocumentPatch, NoteIn, PassageOut, ProgressIn
@@ -24,6 +25,14 @@ from app.modules.usage import service as usage
 
 def pdf_key(doc_id: str) -> str:
     return f"pdf/{doc_id}.pdf"
+
+
+def document_format(doc: Document) -> str:
+    return "epub" if (doc.title or "").lower().endswith(".epub") else "pdf"
+
+
+def document_key(doc_id: str, file_format: str) -> str:
+    return f"{file_format}/{doc_id}.{file_format}"
 
 
 # ---------- who may read what ----------
@@ -56,20 +65,44 @@ def get_owned_document(db: Session, user: User, doc_id: str) -> Document:
 
 
 def kind_of(doc: Document) -> str:
+    if document_format(doc) == "epub":
+        return "book"
     return doc.doc_type or ("book" if (doc.pages or 0) > BOOK_PAGES else "pdf")
 
 
-def _out(doc: Document, page: int, paragraph: int, shared: bool) -> DocumentOut:
+def _out(doc: Document, page: int, paragraph: int, shared: bool, shared_groups: list[str] | None = None) -> DocumentOut:
     return DocumentOut(id=doc.id, title=doc.title, size=doc.size, created_at=doc.created_at, last_page=page,
-                       last_paragraph=paragraph, shared=shared, section=doc.section or "", groups=doc.groups or [], pages=doc.pages or 0,
-                       author=doc.author or "", kind=kind_of(doc))
+                       last_paragraph=paragraph, shared=shared, shared_groups=shared_groups or [],
+                       section=doc.section or "", groups=doc.groups or [], pages=doc.pages or 0,
+                       author=doc.author or "", kind=kind_of(doc), format=document_format(doc))
+
+
+def _shared_groups_by_document(db: Session, user: User, document_ids: list[str]) -> dict[str, list[str]]:
+    group_ids = group_ids_for(db, user)
+    if not group_ids or not document_ids:
+        return {}
+    rows = db.execute(
+        select(DocumentShare.document_id, Group.name)
+        .join(Group, Group.id == DocumentShare.target_id)
+        .where(
+            DocumentShare.kind == "group",
+            DocumentShare.target_id.in_(group_ids),
+            DocumentShare.document_id.in_(document_ids),
+        )
+        .order_by(Group.name)
+    ).all()
+    shared: dict[str, list[str]] = {}
+    for document_id, group_name in rows:
+        shared.setdefault(document_id, []).append(group_name)
+    return shared
 
 
 def to_out(db: Session, user: User, doc: Document) -> DocumentOut:
+    shared_groups = _shared_groups_by_document(db, user, [doc.id]).get(doc.id, [])
     if doc.user_id == user.id:
-        return _out(doc, doc.last_page, doc.last_paragraph, False)
+        return _out(doc, doc.last_page, doc.last_paragraph, False, shared_groups)
     row = db.get(DocumentProgress, (user.id, doc.id))
-    return _out(doc, row.last_page if row else 1, row.last_paragraph if row else 0, True)
+    return _out(doc, row.last_page if row else 1, row.last_paragraph if row else 0, True, shared_groups)
 
 
 def list_documents(db: Session, user: User) -> list[DocumentOut]:
@@ -77,19 +110,22 @@ def list_documents(db: Session, user: User) -> list[DocumentOut]:
     docs = db.scalars(select(Document).where(or_(Document.user_id == user.id, Document.id.in_(shared_ids)))
                       .order_by(Document.created_at.desc())).all()
     progress = {p.document_id: p for p in db.scalars(select(DocumentProgress).where(DocumentProgress.user_id == user.id)).all()}
+    shared_groups = _shared_groups_by_document(db, user, [doc.id for doc in docs])
     out = []
     for doc in docs:
         if doc.user_id == user.id:
-            out.append(_out(doc, doc.last_page, doc.last_paragraph, False))
+            out.append(_out(doc, doc.last_page, doc.last_paragraph, False, shared_groups.get(doc.id, [])))
         else:
             row = progress.get(doc.id)
-            out.append(_out(doc, row.last_page if row else 1, row.last_paragraph if row else 0, True))
+            out.append(_out(doc, row.last_page if row else 1, row.last_paragraph if row else 0, True, shared_groups.get(doc.id, [])))
     return out
 
 
-def discover_passage(db: Session, user: User, exclude_key: str = "") -> PassageOut:
-    """Choose an encouraging passage from indexed pages across the reader's whole library."""
+def discover_passage(db: Session, user: User, exclude_key: str = "", own_only: bool = False) -> PassageOut:
+    """Choose an encouraging passage from indexed pages in the reader's library."""
     documents = list_documents(db, user)
+    if own_only:
+        documents = [document for document in documents if not document.shared]
     document_ids = [doc.id for doc in documents]
     if not document_ids:
         raise NotFound("Add a book to your library before discovering a passage.")
@@ -169,16 +205,21 @@ def patch_document(db: Session, user: User, doc_id: str, p: DocumentPatch) -> Do
 # ---------- uploading, downloading, deleting ----------
 async def create_document(db: Session, user: User, file: UploadFile, section: str = "") -> Document:
     section = check_section(section)
+    extension = Path(file.filename or "").suffix.lower()
+    if extension not in (".pdf", ".epub"):
+        raise BadRequest("Upload a PDF or EPUB book")
+    file_format = extension[1:]
     doc_id = str(uuid.uuid4())
-    temp = settings.storage_dir / "tmp" / f"{doc_id}.pdf"
+    temp = settings.storage_dir / "tmp" / f"{doc_id}.{file_format}"
     temp.parent.mkdir(parents=True, exist_ok=True)
     size, first = 0, True
     try:
         with open(temp, "wb") as out:
             while chunk := await file.read(1024 * 1024):
                 if first:
-                    if not chunk.startswith(b"%PDF"):
-                        raise BadRequest("That file is not a PDF")
+                    valid_header = chunk.startswith(b"%PDF") if file_format == "pdf" else chunk.startswith(b"PK")
+                    if not valid_header:
+                        raise BadRequest(f"That file is not a valid {file_format.upper()} book")
                     first = False
                 size += len(chunk)
                 if size > settings.max_upload_bytes:
@@ -186,11 +227,16 @@ async def create_document(db: Session, user: User, file: UploadFile, section: st
                 out.write(chunk)
         if size == 0:
             raise BadRequest("Empty file")
-        get_storage().put_file(pdf_key(doc_id), temp)
+        if file_format == "epub":
+            try:
+                search_index.epub_pages(temp.read_bytes())
+            except (BadZipFile, KeyError, ValueError):
+                raise BadRequest("This EPUB file is invalid or could not be opened")
+        get_storage().put_file(document_key(doc_id, file_format), temp)
     except Exception:
         temp.unlink(missing_ok=True)
         raise
-    doc = Document(id=doc_id, user_id=user.id, title=(file.filename or "Untitled.pdf")[:300], size=size,
+    doc = Document(id=doc_id, user_id=user.id, title=(file.filename or f"Untitled.{file_format}")[:300], size=size,
                    section=section)
     db.add(doc)
     db.commit()
@@ -198,12 +244,14 @@ async def create_document(db: Session, user: User, file: UploadFile, section: st
     return doc
 
 
-def file_key_for_download(db: Session, user: User, doc_id: str) -> str:
-    get_accessible_document(db, user, doc_id)
-    key = pdf_key(doc_id)
+def file_for_download(db: Session, user: User, doc_id: str) -> tuple[str, str]:
+    doc = get_accessible_document(db, user, doc_id)
+    file_format = document_format(doc)
+    key = document_key(doc_id, file_format)
     if not get_storage().exists(key):
-        raise NotFound("The file for this PDF is missing on the server")
-    return key
+        raise NotFound(f"The file for this {file_format.upper()} book is missing on the server")
+    media_type = "application/epub+zip" if file_format == "epub" else "application/pdf"
+    return key, media_type
 
 
 def mark_opened(db: Session, user: User, doc_id: str) -> None:
@@ -218,7 +266,7 @@ def _purge(db: Session, doc: Document) -> None:
     db.delete(doc)
     db.commit()
     search_index.remove_source(db, doc.id)  # its pages and the notes on it
-    get_storage().delete(pdf_key(doc.id))
+    get_storage().delete(document_key(doc.id, document_format(doc)))
 
 
 def delete_document(db: Session, user: User, doc_id: str) -> None:

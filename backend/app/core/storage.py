@@ -1,4 +1,4 @@
-"""Where uploaded PDFs live. "local" uses the server's disk (lost when a free host restarts);
+"""Where uploaded books live. "local" uses the server's disk (lost when a free host restarts);
 "s3" uses any S3-compatible bucket (Cloudflare R2, Backblaze B2, Supabase Storage, MinIO...) and is permanent.
 Callers only ever use put_file / exists / delete / response / read_bytes."""
 import shutil

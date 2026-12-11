@@ -10,6 +10,17 @@ def group_ids_for(db: Session, user: User) -> list[str]:
     return list(db.scalars(select(GroupMember.group_id).where(GroupMember.user_id == user.id)).all())
 
 
+def group_names_for(db: Session, user: User) -> list[str]:
+    return list(
+        db.scalars(
+            select(Group.name)
+            .join(GroupMember, GroupMember.group_id == Group.id)
+            .where(GroupMember.user_id == user.id)
+            .order_by(Group.name)
+        ).all()
+    )
+
+
 def members_by_group(db: Session) -> dict[str, list[User]]:
     rows = db.execute(select(GroupMember.group_id, User).join(User, User.id == GroupMember.user_id).order_by(User.email)).all()
     out: dict[str, list[User]] = {}

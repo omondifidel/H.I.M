@@ -1,23 +1,21 @@
 "use client";
-// HIM Library pages (PDFs, Books, Sermons, Study notes): everything grouped by discipleship section, with your progress.
+// HIM Library pages: group-shared PDFs, sermons, and study notes with reading progress.
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { api } from "../lib/api";
+import { idbGet, idbPut } from "../lib/db";
+import { loadPdfjs } from "../lib/pdfText";
 
 const COLORS = ["#7B5BB5", "#3D8FD9", "#B7791F", "#D9603B", "#D6587E"]; // section dots and bars, in programme order
 const KIND = {
-  pdf: { title: "PDFs", intro: "Short teachings of 5 to 40 pages, grouped by discipleship stage.", noun: "PDFs", done: "read",
+  pdf: { title: "Books", intro: "Books and PDFs shared with your groups, ready to read.", noun: "books", done: "read",
          labels: ["Read", "Continue", "Start now"], stats: ["Read", "In progress", "Not started"] },
-  book: { title: "Books", intro: "Full-length books from the programme, grouped by discipleship stage.", noun: "books", done: "finished",
-          labels: ["Read again", "Continue", "Start now"], stats: ["Finished", "In progress", "Not started"] },
   sermon: { title: "Sermons", intro: "Grouped by discipleship stage. Your place is saved every few seconds.", noun: "sermons", done: "finished",
             labels: ["Again", "Resume", "Listen"], stats: ["Finished", "In progress", "Not started"] },
-  notes: { title: "Study notes", intro: "Outlines, summaries and class notes, grouped by discipleship stage.", noun: "notes", done: "read",
+  notes: { title: "Study notes", intro: "Notes and outlines shared with your groups.", noun: "notes", done: "read",
            labels: ["Read", "Continue", "Open"], stats: ["Read", "In progress", "Not started"] },
 };
-export const SHELF_KIND = { pdfs: "pdf", books: "book", sermons: "sermon", studynotes: "notes" }; // tab -> kind
-const TYPES = [["pdf", "PDF"], ["book", "Book"], ["sermon", "Sermon"], ["notes", "Notes"]];
-const groupLabel = (g) => g.replace(" / ", ": "); // "Warfare / Men" -> "Warfare: Men"
+export const SHELF_KIND = { pdfs: "pdf", sermons: "sermon", studynotes: "notes" }; // tab -> kind
 const PAGE_MINUTES = 1.3; // reading time estimate per page
 const pct = (f) => Math.round(f * 100);
 const hm = (s) => { const m = s > 0 ? Math.max(1, Math.round(s / 60)) : 0; return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`; };
@@ -27,9 +25,12 @@ function docItem(d) {
   const pages = d.pages || Number(local("pages:" + d.id)) || 0;
   const status = pages && d.last_page >= pages ? "done" : d.last_page > 1 || d.last_paragraph > 0 ? "going" : "new";
   const frac = status === "done" ? 1 : status === "going" && pages ? d.last_page / pages : 0;
-  const size = pages ? `${pages} pages · ${Math.max(1, Math.round(pages * PAGE_MINUTES))} min` : "Counting pages…";
-  return { id: d.id, title: d.title.replace(/\.pdf$/i, ""), section: d.section, author: d.author, pages, status, frac,
-           href: `/reader/?id=${d.id}`, mine: !d.shared, last: d.last_page, kind: d.kind, groups: d.groups || [], doc: true, position: 0, duration: 0,
+  const size = pages
+    ? d.format === "epub" ? `${pages} chapters` : `${pages} pages · ${Math.max(1, Math.round(pages * PAGE_MINUTES))} min`
+    : d.format === "epub" ? "Counting chapters…" : "Counting pages…";
+  return { id: d.id, title: d.title.replace(/\.(pdf|epub)$/i, ""), section: d.section, author: d.author, pages, format: d.format, status, frac,
+           href: `/reader/?id=${d.id}`, last: d.last_page, kind: d.kind,
+           shared_groups: d.shared_groups || [], doc: true, position: 0, duration: 0,
            meta: status === "going" ? `${size} · ${pct(frac)}% read` : size };
 }
 
@@ -51,6 +52,83 @@ const AGAIN = <path d="M4 12a8 8 0 108-8 8 8 0 00-6 2.7M4 4v4h4" />;
 const NEXT = <path d="M9 6l6 6-6 6" />;
 const DOC = <><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4M9 12h6M9 16h6" /></>;
 
+function PdfThumbnail({ id, title }) {
+  const ref = useRef(null);
+  const [src, setSrc] = useState("");
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = "";
+    const show = (blob) => {
+      if (!active || !blob) return;
+      objectUrl = URL.createObjectURL(blob);
+      setSrc(objectUrl);
+    };
+    const render = async () => {
+      try {
+        let cover = await idbGet("covers", id);
+        if (!cover) {
+          let blob = await idbGet("pdfs", id);
+          if (!blob) {
+            const response = await api(`/api/documents/${id}/file`, { raw: true });
+            blob = await response.blob();
+          }
+          const pdfjs = await loadPdfjs();
+          const pdf = await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+          try {
+            const page = await pdf.getPage(1);
+            const base = page.getViewport({ scale: 1 });
+            const viewport = page.getViewport({ scale: 220 / base.width });
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.ceil(viewport.width);
+            canvas.height = Math.ceil(viewport.height);
+            const context = canvas.getContext("2d", { alpha: false });
+            if (!context) throw new Error("Could not create a PDF thumbnail.");
+            await page.render({ canvasContext: context, viewport }).promise;
+            cover = await new Promise((resolve, reject) => {
+              canvas.toBlob((result) => result ? resolve(result) : reject(new Error("Could not save the PDF thumbnail.")), "image/jpeg", 0.85);
+            });
+            await idbPut("covers", id, cover);
+          } finally {
+            await pdf.destroy();
+          }
+        }
+        show(cover);
+      } catch (error) {
+        if (active) {
+          console.error(`Could not load a thumbnail for "${title}".`, error);
+          setFailed(true);
+        }
+      }
+    };
+    const node = ref.current;
+    let observer;
+    if (node && typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          render();
+        }
+      }, { rootMargin: "160px" });
+      observer.observe(node);
+    } else {
+      render();
+    }
+    return () => {
+      active = false;
+      observer?.disconnect();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [id, title]);
+
+  return (
+    <span ref={ref} className="sh-doc-thumb" aria-hidden="true">
+      {src ? <img src={src} alt="" /> : failed ? <span>Preview unavailable</span> : <Svg size={20} d={DOC} />}
+    </span>
+  );
+}
+
 function Action({ item, kind }) {
   const [doneLabel, goLabel, newLabel] = KIND[kind].labels;
   const cls = item.status === "done" ? "ghost" : item.status === "going" ? "go" : "new";
@@ -63,65 +141,32 @@ const Bar = ({ item, color }) => (
   <div className="sh-bar"><i style={{ width: `${pct(item.frac)}%`, background: item.status === "done" ? "var(--good)" : color }} /></div>
 );
 
-const Tags = ({ item }) => item.groups.length > 0 && (
-  <span className="sh-tags">{item.groups.map((g) => <i key={g}>{groupLabel(g)}</i>)}</span>
-);
-
-function GroupPick({ item, groups, onGroups }) {
-  const toggle = (g) => onGroups(item.id, item.groups.includes(g) ? item.groups.filter((x) => x !== g) : [...item.groups, g]);
+const Tags = ({ item }) => {
   return (
-    <details className="sh-groups">
-      <summary>Groups ({item.groups.length})</summary>
-      {groups.map((g) => (
-        <label key={g}><input type="checkbox" checked={item.groups.includes(g)} onChange={() => toggle(g)} />{groupLabel(g)}</label>
-      ))}
-    </details>
+    (item.shared_groups.length > 0 || item.shared) && (
+      <span className="sh-tags">
+        {item.shared_groups.map((group) => <i className="group" key={`group-${group}`}>Group · {group}</i>)}
+        {!item.shared_groups.length && item.shared && <i>Shared with you</i>}
+      </span>
+    )
   );
-}
+};
 
-function SortPick({ item, sections, onSection, onKind, groups, onGroups }) {
+function Row({ item, kind, color }) {
   return (
-    <span className="sh-picks">
-      <select className="sh-sort" value={item.section || ""} aria-label={`Section for ${item.title}`} onChange={(e) => onSection(item.id, e.target.value)}>
-        <option value="">Not sorted</option>
-        {sections.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
-      </select>
-      <select className="sh-sort" value={item.kind} aria-label={`Type of ${item.title}`} onChange={(e) => onKind(item.id, e.target.value)}>
-        {TYPES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-      </select>
-      <GroupPick item={item} groups={groups} onGroups={onGroups} />
-    </span>
-  );
-}
-
-function Row({ item, kind, color, arrange, sections, onSection, onKind, groups, onGroups }) {
-  return (
-    <div className="sh-row" style={{ "--c": color }}>
-      <span className="sh-tile"><Svg size={18} d={DOC} /></span>
-      <div className="sh-row-main">
-        <Link href={item.href} className="sh-row-title">{item.title}</Link>
-        <small>{item.meta}</small>
-        <Tags item={item} />
-        {arrange && item.mine ? <SortPick item={item} sections={sections} onSection={onSection} onKind={onKind} groups={groups} onGroups={onGroups} /> : <Bar item={item} color={color} />}
-      </div>
-      <Action item={item} kind={kind} />
-    </div>
-  );
-}
-
-function Cover({ item, color, index, arrange, sections, onSection, onKind, groups, onGroups }) {
-  return (
-    <div className="sh-book" style={{ "--c": color }}>
-      <Link href={item.href} className={"sh-cover" + (index % 2 ? " deep" : "")}>
-        <b>{item.title}</b>
-        <small>{item.author}</small>
-        {item.status === "done" && <span className="sh-check"><Svg size={13} d={CHECK} /></span>}
+    <article className="sh-book-card" style={{ "--c": color }}>
+      <Link href={item.href} className="sh-book-cover" aria-label={`Open ${item.title}`}>
+        <PdfThumbnail id={item.id} title={item.title} />
+        <span className="sh-book-cover-type">{item.kind === "book" ? "BOOK" : item.kind === "notes" ? "NOTES" : "PDF"}</span>
       </Link>
-      <Bar item={item} color={color} />
-      <Tags item={item} />
-      <small className="sh-book-meta">{item.status === "done" ? "Finished" : item.status === "going" ? `${pct(item.frac)}% read` : "Not started"}{item.pages ? ` · ${item.pages} pages` : ""}</small>
-      {arrange && item.mine ? <SortPick item={item} sections={sections} onSection={onSection} onKind={onKind} groups={groups} onGroups={onGroups} /> : <Action item={item} kind="book" />}
-    </div>
+      <div className="sh-book-meta">
+        <Link href={item.href} className="sh-book-title">{item.title}</Link>
+        <small>{item.author ? `${item.author} · ` : ""}{item.meta}</small>
+        <Tags item={item} />
+        <Bar item={item} color={color} />
+        <Action item={item} kind={kind} />
+      </div>
+    </article>
   );
 }
 
@@ -240,32 +285,32 @@ function MiniPlayer({ item, onPosition, autoPlayToken = 0 }) {
   );
 }
 
-export default function Shelves({ kind, docs, sermons, sections, groupList = [], streak, setTab, onUpload, onSection, onKind, onGroups, onSermonPosition, busy }) {
+export default function Shelves({ kind, docs, sermons, sections, memberGroups = [], streak, setTab, onSermonPosition }) {
   const [focus, setFocus] = useState("");
-  const [arrange, setArrange] = useState(false);
-  const [group, setGroup] = useState(""); // show only what is for this group (Warfare: Men...)
+  const [group, setGroup] = useState("");
   const [selectedSermonId, setSelectedSermonId] = useState("");
   const [autoPlayId, setAutoPlayId] = useState("");
   const [autoPlayRequest, setAutoPlayRequest] = useState(0);
   useEffect(() => {
     setFocus("");
-    setArrange(false);
     setGroup("");
     setSelectedSermonId("");
     setAutoPlayId("");
     setAutoPlayRequest(0);
   }, [kind]);
   const K = KIND[kind];
-  const written = docs.filter((d) => d.kind === kind).map(docItem); // sermons can also be uploaded as PDFs
-  const all = kind === "sermon" ? [...sermons.map(sermonItem), ...written] : written;
-  const inUse = groupList.filter((g) => all.some((i) => i.groups.includes(g)));
-  const items = group ? all.filter((i) => i.groups.includes(group)) : all;
+  const written = docs.filter((d) => (d.shared || d.shared_groups?.length)
+    && (kind === "pdf" ? d.kind === "pdf" || d.kind === "book" : d.kind === kind)).map(docItem);
+  const all = kind === "sermon" ? sermons.map(sermonItem) : written;
+  const availableGroups = [...new Set([...memberGroups, ...written.flatMap((item) => item.shared_groups)])].sort((a, b) => a.localeCompare(b));
+  const items = group && kind !== "sermon" ? all.filter((i) => i.shared_groups.includes(group)) : all;
   const colorOf = (name) => { const i = sections.findIndex((s) => s.name === name); return i < 0 ? "var(--muted)" : COLORS[i % COLORS.length]; };
   const known = new Set(sections.map((s) => s.name));
-  const groups = [...sections, { name: "Not sorted yet", short: "Not sorted" }]
+  const stageGroups = [...sections, { name: "Not sorted yet", short: "Not sorted" }]
     .map((s) => ({ ...s, color: colorOf(s.name),
                    items: items.filter((i) => (s.short === "Not sorted" ? !known.has(i.section) : i.section === s.name)) }))
     .filter((g) => g.items.length);
+  const groups = kind === "sermon" ? stageGroups : [];
   const empty = sections.filter((s) => !groups.some((g) => g.name === s.name)).length;
   const count = (st) => items.filter((i) => i.status === st).length;
   const done = count("done");
@@ -273,7 +318,7 @@ export default function Shelves({ kind, docs, sermons, sections, groupList = [],
   const progress = kind === "sermon" ? items.reduce((t, i) => t + Math.min(i.position, i.duration), 0) : done;
   const going = items.filter((i) => i.status === "going");
   const lastId = local(kind === "sermon" ? "last-sermon" : "last");
-  const playable = kind === "sermon" ? items.filter((i) => !i.doc) : items; // the mini player only plays recordings
+  const playable = items;
   const resume = playable.find((i) => i.status === "going" && i.id === lastId) || playable.find((i) => i.status === "going") || playable.find((i) => i.status === "new");
   const selectedSermon = playable.find((item) => item.id === selectedSermonId) || resume;
   const playSermon = (item) => {
@@ -281,12 +326,10 @@ export default function Shelves({ kind, docs, sermons, sections, groupList = [],
     setAutoPlayId(item.id);
     setAutoPlayRequest((request) => request + 1);
   };
-  const canArrange = items.some((i) => i.mine);
   const shown = focus ? groups.filter((g) => g.name === focus) : groups;
-  // PDFs: open the two sections you are busy in (or the first two); the rest stay as slim rows
   const busyFirst = [...shown].sort((a, b) => (b.items.some((i) => i.status === "going") - a.items.some((i) => i.status === "going")));
-  const open = kind === "pdf" && !focus ? busyFirst.slice(0, 2) : shown;
-  const rows = kind === "pdf" && !focus ? shown.filter((g) => !open.includes(g)) : [];
+  const open = kind === "sermon" && !focus ? busyFirst.slice(0, 2) : shown;
+  const rows = kind === "sermon" && !focus ? shown.filter((g) => !open.includes(g)) : [];
 
   const head = (g, all) => {
     const gDone = g.items.filter((i) => i.status === "done").length;
@@ -300,10 +343,8 @@ export default function Shelves({ kind, docs, sermons, sections, groupList = [],
     );
   };
   const body = (g) => {
-    const list = focus || kind === "book" ? g.items : g.items.slice(0, 6);
-    if (kind === "book") return <div className="sh-shelf">{list.map((it, n) => <Cover key={it.id} item={it} index={n} color={g.color} arrange={arrange} sections={sections} onSection={onSection} onKind={onKind} groups={groupList} onGroups={onGroups} />)}</div>;
-    return <div className="sh-grid">{list.map((it) => (kind === "sermon" && !it.doc ? <SermonCard key={it.id} item={it} color={g.color} onPlay={playSermon} />
-      : <Row key={it.id} item={it} kind={kind === "sermon" ? "pdf" : kind} color={g.color} arrange={arrange} sections={sections} onSection={onSection} onKind={onKind} groups={groupList} onGroups={onGroups} />))}</div>;
+    const list = focus ? g.items : g.items.slice(0, 6);
+    return <div className="sh-grid">{list.map((it) => <SermonCard key={it.id} item={it} color={g.color} onPlay={playSermon} />)}</div>;
   };
 
   return (
@@ -316,7 +357,7 @@ export default function Shelves({ kind, docs, sermons, sections, groupList = [],
         </div>
         <div className="sh-top-right">
           <div className="sh-seg" role="group" aria-label="Library">
-            {[["pdfs", "PDFs"], ["books", "Books"], ["sermons", "Sermons"], ["studynotes", "Notes"]].map(([t, label]) => (
+            {[["pdfs", "Books"], ["sermons", "Sermons"], ["studynotes", "Notes"]].map(([t, label]) => (
               <button key={t} className={SHELF_KIND[t] === kind ? "on" : ""} aria-pressed={SHELF_KIND[t] === kind} onClick={() => setTab(t)}>{label}</button>
             ))}
           </div>
@@ -340,59 +381,53 @@ export default function Shelves({ kind, docs, sermons, sections, groupList = [],
               <Svg size={15} fill d={PLAY} />
               <span><b>Resume: {resume.title}</b>
                 <small>{kind === "sermon" ? (resume.status === "going" ? `${hm(resume.duration - resume.position)} left` : "Start listening")
-                  : resume.pages ? `Page ${resume.last} of ${resume.pages}` : "Start reading"}</small></span>
+                  : resume.pages ? `${resume.format === "epub" ? "Chapter" : "Page"} ${resume.last} of ${resume.pages}` : "Start reading"}</small></span>
             </button> : <Link className="sh-resume" href={resume.href}>
               <Svg size={15} fill d={PLAY} />
               <span><b>Resume: {resume.title}</b>
-                <small>{resume.pages ? `Page ${resume.last} of ${resume.pages}` : "Start reading"}</small></span>
+                <small>{resume.pages ? `${resume.format === "epub" ? "Chapter" : "Page"} ${resume.last} of ${resume.pages}` : "Start reading"}</small></span>
             </Link>
           )}
         </div>
       </section>
 
-      {kind === "pdf" && groups.length > 0 && (
+      {kind !== "sermon" && availableGroups.length > 0 && (
+        <div className="sh-chips" role="group" aria-label="Filter by your groups">
+          <span className="sh-chips-label">Your groups</span>
+          <button className={"chip" + (!group ? " on" : "")} aria-pressed={!group} onClick={() => setGroup("")}>Everyone</button>
+          {availableGroups.map((name) => (
+            <button key={name} className={"chip" + (group === name ? " on" : "")} aria-pressed={group === name} onClick={() => setGroup(name)}>{name}</button>
+          ))}
+        </div>
+      )}
+      {kind === "sermon" && groups.length > 0 && (
         <div className="sh-chips" role="group" aria-label="Discipleship stages">
           <span className="sh-chips-label">Discipleship stage</span>
           <button className={"chip" + (!focus ? " on" : "")} onClick={() => setFocus("")}>All {groups.length}</button>
           {groups.map((g) => <button key={g.name} className={"chip" + (focus === g.name ? " on" : "")} onClick={() => setFocus(g.name)}>{g.short}</button>)}
         </div>
       )}
-      {inUse.length > 0 && (
-        <div className="sh-chips" role="group" aria-label="Groups">
-          <span className="sh-chips-label">Group</span>
-          <button className={"chip" + (!group ? " on" : "")} aria-pressed={!group} onClick={() => setGroup("")}>Everyone</button>
-          {inUse.map((g) => <button key={g} className={"chip" + (group === g ? " on" : "")} aria-pressed={group === g} onClick={() => setGroup(g)}>{groupLabel(g)}</button>)}
-        </div>
-      )}
-      {canArrange && (
-        <div className="sh-arrange">
-          <button className={"chip sm" + (arrange ? " on" : "")} aria-pressed={arrange} onClick={() => setArrange(!arrange)}>{arrange ? "Done sorting" : "Sort into sections"}</button>
-          {arrange && <span className="muted sm">New uploads are sorted for you. Fix the stage, type or groups under any of your {K.noun}. Shared ones are sorted by their owner.</span>}
-        </div>
-      )}
-
-      {kind === "book" && !focus && going.length > 0 && (
-        <section className="sh-continue">
-          <div className="sh-head plain"><h2>Continue reading</h2><small className="muted">Pick up where you left off</small></div>
-          <div className="sh-cont-row">
-            {going.slice(0, 3).map((it) => (
-              <Link key={it.id} href={it.href} className="sh-cont" style={{ "--c": colorOf(it.section) }}>
-                <span className="sh-cont-cover" />
-                <span><b>{it.title}</b><span className="sh-bar"><i style={{ width: `${pct(it.frac)}%`, background: "var(--c)" }} /></span>
-                  <small>{pct(it.frac)}% read, Page {it.last} of {it.pages}</small></span>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
 
       {items.length === 0 ? (
         <div className="empty-library">
           <b>No {K.noun} yet</b>
-          <span className="muted">{kind === "sermon" ? "Finished sermons from Transcribe appear here, and sermon PDFs you add with the + button."
+          <span className="muted">{kind !== "sermon" && group ? `No ${K.noun} are shared with ${group} yet.`
+            : kind === "sermon" ? "Uploaded sermon audio appears here."
             : kind === "notes" ? "Add study notes or outlines with the + button."
-            : `Add a PDF with the + button. ${kind === "book" ? `Anything over 40 pages shows up here as a book.` : "Up to 40 pages counts as a PDF."}`} The library works out the type and stage for you.</span>
+            : "Books and PDFs shared with your group will appear here automatically."}</span>
         </div>
+      ) : kind !== "sermon" ? (
+        <section className="sh-section sh-books-section">
+          <div className="sh-books-heading">
+            <h2>{group || (kind === "pdf" ? "Shared books" : "Shared notes")}</h2>
+            <small>{items.length} {K.noun}</small>
+          </div>
+          <div className="sh-book-grid">
+            {items.map((item) => (
+              <Row key={item.id} item={item} kind={kind} color={colorOf(item.section)} />
+            ))}
+          </div>
+        </section>
       ) : (
         open.map((g) => <section key={g.name} className="sh-section">{head(g, !!focus)}{body(g)}</section>)
       )}
@@ -413,18 +448,12 @@ export default function Shelves({ kind, docs, sermons, sections, groupList = [],
           </div>
         </section>
       )}
-      {!focus && items.length > 0 && empty > 0 && (
+      {kind === "sermon" && !focus && items.length > 0 && empty > 0 && (
         <p className="sh-note">{empty} {empty === 1 ? "section has" : "sections have"} no {K.noun} yet. They will appear here as soon as {K.noun} are added.</p>
       )}
 
       {kind === "sermon" && selectedSermon && <MiniPlayer key={selectedSermon.id} item={selectedSermon} onPosition={onSermonPosition}
         autoPlayToken={autoPlayId === selectedSermon.id ? autoPlayRequest : 0} />}
-      {(
-        <label className="upload" aria-label={focus ? `Add a PDF to ${focus}` : "Add PDF"} title={focus ? `Add a PDF to ${focus}` : "Add PDF"}>
-          {busy ? "…" : <Svg size={26} d={<path d="M12 5v14M5 12h14" />} />}
-          <input type="file" accept="application/pdf" hidden disabled={busy} onChange={(e) => onUpload(e, focus && known.has(focus) ? focus : "")} />
-        </label>
-      )}
     </div>
   );
 }

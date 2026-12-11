@@ -88,6 +88,14 @@ def test_discovery_includes_unopened_shared_books_but_not_private_books(db):
     assert selected == {"d-open", "d-unopened"}
 
 
+def test_own_only_discovery_excludes_shared_books(db):
+    session, reader = db
+
+    selected = service.discover_passage(session, reader, own_only=True)
+
+    assert selected.document_id == "d-open"
+
+
 def test_discovery_reports_when_no_books_are_available(db):
     session, reader = db
     session.query(Document).delete()

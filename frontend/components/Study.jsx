@@ -346,10 +346,15 @@ export function StudyPanel({ title, target, tab: startTab = "summary", verses, o
 
   const list = (items) => <ul className="study-list">{items.map((t, i) => <li key={i}><ScriptureText text={t} verses={verses} /></li>)}</ul>;
   return (
-    <div className={docked ? "sheet notes-docked study-sheet" : "study-inline"} role="dialog" aria-label="Study">
-      <div className="row between">
-        <h2 className="sh">Study</h2>
-        {onClose && <button className="ib" aria-label="Close study" onClick={onClose}><Svg d={I.close} /></button>}
+    <div className={docked ? "sheet notes-docked study-sheet" : "study-inline"} role="dialog" aria-label="Interactive study guide">
+      <div className="study-panel-heading">
+        <span className="study-panel-mark" aria-hidden="true"><Svg size={20} d={I.book} /></span>
+        <div className="study-panel-copy">
+          <span className="eyebrow">INTERACTIVE GUIDE</span>
+          <h2 className="sh">Study guide</h2>
+          <small>{title}{title && target.label ? " · " : ""}{target.label}</small>
+        </div>
+        {onClose && <button className="ib study-panel-close" aria-label="Close study guide" onClick={onClose}><Svg d={I.close} /></button>}
       </div>
       <div className="seg">
         {[["summary", "Summary"], ["reflect", "Reflect"], ["verses", "My verses"]].map(([k, l]) => (
@@ -357,7 +362,6 @@ export function StudyPanel({ title, target, tab: startTab = "summary", verses, o
         ))}
       </div>
       <div className="grow study-body">
-        {tab !== "verses" && <div className="muted sm">{target.label}</div>}
         {err && <p className="err sm" role="alert">{err}</p>}
         {tab === "summary" && (!data ? (
           <button className="btn" onClick={load} disabled={busy}>{busy ? "Reading it for you…" : `Summarise ${target.label}`}</button>

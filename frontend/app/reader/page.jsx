@@ -94,7 +94,39 @@ function rangeFor(page, chapters, numPages) {
   return { a, b, label: a === b ? `page ${a}` : `pages ${a}–${b}`, chapter: false };
 }
 
-function PdfPageView({ pdf, pageNumber, paras, activeIdx, activeChunk, hlEnabled, onSelectPara, verses, zoom }) {
+function epubChapters(book) {
+  const chapters = [];
+  const add = (items) => {
+    for (const item of items || []) {
+      const section = book.spine.get(item.href);
+      if (section && item.label) chapters.push({ title: item.label.trim(), page: section.index + 1 });
+      add(item.subitems);
+    }
+  };
+  add(book.navigation?.toc);
+  return chapters.filter((chapter, i, all) =>
+    chapter.title && all.findIndex((other) => other.page === chapter.page) === i
+  ).sort((a, b) => a.page - b.page);
+}
+
+async function extractEpubParagraphs(book, page) {
+  const section = book.spine.get(page - 1);
+  if (!section) return [];
+  const contents = await section.load(book.load.bind(book));
+  try {
+    const doc = contents.ownerDocument;
+    const blocks = [...doc.querySelectorAll("h1,h2,h3,h4,h5,h6,p,li,blockquote")]
+      .map((node) => node.textContent.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    if (blocks.length) return blocks;
+    const text = doc.body?.textContent?.replace(/\s+/g, " ").trim();
+    return text ? [text] : [];
+  } finally {
+    section.unload();
+  }
+}
+
+function PdfPageView({ pdf, pageNumber, paras, activeIdx, activeChunk, hlEnabled, onSelectPara, verses }) {
   const canvasRef = useRef(null);
   const [failed, setFailed] = useState(false);
   const [pageData, setPageData] = useState({ lines: [], paraRanges: [] });
@@ -102,14 +134,34 @@ function PdfPageView({ pdf, pageNumber, paras, activeIdx, activeChunk, hlEnabled
   useEffect(() => {
     let active = true;
     let renderTask;
+    let renderId = 0;
     async function renderPage() {
+      const currentRender = ++renderId;
+      renderTask?.cancel();
       try {
         const page = await pdf.getPage(pageNumber);
-        if (!active) return;
+        if (!active || currentRender !== renderId) return;
         const base = page.getViewport({ scale: 1 });
-        const width = Math.max(280, Math.min(900, canvasRef.current?.parentElement?.parentElement?.clientWidth || 720)) * zoom;
-        const viewport = page.getViewport({ scale: Math.min(3, width / base.width) });
         const canvas = canvasRef.current;
+        const container = canvas?.parentElement?.parentElement;
+        if (!canvas || !container) return;
+        const standalone = document.documentElement.classList.contains("is-standalone");
+        const width = standalone
+          ? Math.max(280, container.clientWidth)
+          : Math.max(280, Math.min(900, container.clientWidth || 720));
+        const headerHeight = document.querySelector(".reader-shell>.top")?.getBoundingClientRect().height || 0;
+        const playerHeight = document.querySelector(".right-tray-dock .player")?.getBoundingClientRect().height || 180;
+        const availableHeight = standalone ? Math.max(220, window.innerHeight - headerHeight - playerHeight - 36) : Infinity;
+        const scale = Math.min(width / base.width, availableHeight / base.height, standalone ? Infinity : 1.8);
+        const viewport = page.getViewport({ scale });
+        const figure = canvas.parentElement;
+        if (standalone) {
+          figure.style.width = `${viewport.width}px`;
+          figure.style.maxWidth = "100%";
+        } else {
+          figure.style.width = "";
+          figure.style.maxWidth = "";
+        }
         const context = canvas.getContext("2d", { alpha: false });
         const ratio = Math.min(window.devicePixelRatio || 1, 2);
         canvas.width = Math.ceil(viewport.width * ratio);
@@ -118,7 +170,7 @@ function PdfPageView({ pdf, pageNumber, paras, activeIdx, activeChunk, hlEnabled
         renderTask = page.render({ canvasContext: context, viewport, transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0] });
         await renderTask.promise;
         const tc = await page.getTextContent();
-        if (!active) return;
+        if (!active || currentRender !== renderId) return;
         const rawLines = [];
         for (const it of tc.items || []) {
           const str = (it.str || "").trim();
@@ -163,11 +215,25 @@ function PdfPageView({ pdf, pageNumber, paras, activeIdx, activeChunk, hlEnabled
         }
         setPageData({ lines: lineSpans, paraRanges });
         setFailed(false);
-      } catch { if (active) setFailed(true); }
+      } catch (error) {
+        if (active && error.name !== "RenderingCancelledException") {
+          console.error(`Could not render PDF page ${pageNumber}.`, error);
+          setFailed(true);
+        }
+      }
     }
-    setFailed(false); renderPage();
-    return () => { active = false; renderTask?.cancel(); };
-  }, [pdf, pageNumber, paras, zoom]);
+    setFailed(false);
+    renderPage();
+    const observer = new ResizeObserver(renderPage);
+    if (canvasRef.current?.parentElement?.parentElement) observer.observe(canvasRef.current.parentElement.parentElement);
+    window.addEventListener("resize", renderPage);
+    return () => {
+      active = false;
+      observer.disconnect();
+      window.removeEventListener("resize", renderPage);
+      renderTask?.cancel();
+    };
+  }, [pdf, pageNumber, paras]);
   const activeLines = [];
   const activeRange = pageData.paraRanges[activeIdx];
   if (activeRange && pageData.lines.length) {
@@ -199,13 +265,7 @@ function PdfPageView({ pdf, pageNumber, paras, activeIdx, activeChunk, hlEnabled
   }
   if (failed) return null;
   return (
-    <figure className={"pdf-page" + (zoom > 1 ? " zoomed" : "")} style={{
-      position: "relative",
-      width: zoom > 1 ? `${zoom * 100}%` : undefined,
-      maxWidth: zoom > 1 ? "none" : undefined,
-      marginLeft: zoom > 1 ? 0 : undefined,
-      marginRight: zoom > 1 ? 0 : undefined,
-    }}>
+    <figure className="pdf-page" style={{ position: "relative" }}>
       <canvas ref={canvasRef} aria-label={`PDF page ${pageNumber}`} />
       <div className="pdf-hl-layer">
         {pageData.lines.map((l) => (
@@ -321,6 +381,25 @@ function PageRail({ pdf, numPages, currentPage, onSelect }) {
   );
 }
 
+function EpubChapterRail({ chapters, currentPage, onSelect }) {
+  if (!chapters.length) return null;
+  return (
+    <aside className="reader-rail" aria-label="Book chapters">
+      <div className="rail-head">CHAPTERS</div>
+      <div className="rail-scroll">
+        {chapters.map((chapter) => (
+          <button key={`${chapter.page}-${chapter.title}`} type="button"
+            className={"epub-chapter" + (chapter.page === currentPage ? " on" : "")}
+            aria-current={chapter.page === currentPage ? "location" : undefined}
+            onClick={() => onSelect(chapter.page)} title={chapter.title}>
+            {chapter.title}
+          </button>
+        ))}
+      </div>
+    </aside>
+  );
+}
+
 const HUMAN_VOICES = [
   { id: "ann", name: "Ann", accent: "US · Warm & natural", color: "#2563EB" },
   { id: "mary", name: "Mary", accent: "UK · Calm & clear", color: "#7C3AED" },
@@ -335,6 +414,7 @@ function Reader() {
   const [status, setStatus] = useState("loading");
   const [error, setError] = useState("");
   const [title, setTitle] = useState("");
+  const [isEpub, setIsEpub] = useState(false);
   const [numPages, setNumPages] = useState(0);
   const [page, setPage] = useState(1);
   const [idx, setIdx] = useState(0);
@@ -343,7 +423,6 @@ function Reader() {
   const [seekPage, setSeekPage] = useState(1);
   const [trayWidth, setTrayWidth] = useState(340);
   const [trayCompact, setTrayCompact] = useState(false);
-  const [pageZoom, setPageZoom] = useState(1);
   const dragRef = useRef(null);
 
   function startTrayResize(e) {
@@ -380,6 +459,9 @@ function Reader() {
   const [theme, setTheme] = useState("light");
 
   const pdfRef = useRef(null);
+  const epubRef = useRef(null);
+  const renditionRef = useRef(null);
+  const epubRootRef = useRef(null);
   const cache = useRef(new Map());
   const run = useRef(0);
   const pos = useRef({ page: 1, idx: 0, chunk: 0 });
@@ -414,7 +496,9 @@ function Reader() {
     let v = null;
     try { v = await idbGet("paras", key); } catch {}
     if (!v) {
-      v = await extractParagraphs(pdfRef.current, p);
+      v = epubRef.current
+        ? await extractEpubParagraphs(epubRef.current, p)
+        : await extractParagraphs(pdfRef.current, p);
       try { await idbPut("paras", key, v); } catch {}
     }
     cache.current.set(key, v);
@@ -437,6 +521,12 @@ function Reader() {
     setPage(p);
     setIdx(i);
     if (ps) setParas(ps);
+  }
+
+  async function displayEpubChapter(p) {
+    const section = epubRef.current?.spine.get(p - 1);
+    if (!section || !renditionRef.current) throw new Error("This EPUB chapter could not be opened.");
+    await renditionRef.current.display(section.href);
   }
 
   // ---- speech (4 Human Neural Voices — crisp native Audio + instant prefetch) ----
@@ -536,6 +626,15 @@ function Reader() {
       ps = await getParas(p);
       if (myRun !== run.current) return;
     }
+    if (epubRef.current && p !== pos.current.page) {
+      try {
+        await displayEpubChapter(p);
+      } catch (error) {
+        setPlay(false);
+        setError(error.message || "This EPUB chapter could not be opened.");
+        return;
+      }
+    }
     show(p, i, ps);
     pos.current.chunk = chunkNo;
     setChunk(chunkNo);
@@ -601,6 +700,14 @@ function Reader() {
 
   async function jump(p, i) {
     if (playingRef.current) return play(p, i, 0);
+    if (epubRef.current && p !== pos.current.page) {
+      try {
+        await displayEpubChapter(p);
+      } catch (error) {
+        setError(error.message || "This EPUB chapter could not be opened.");
+        return;
+      }
+    }
     show(p, i, await getParas(p));
     pos.current.chunk = 0;
     setChunk(0);
@@ -907,13 +1014,23 @@ function Reader() {
     };
   }, [status]);
 
-  // ---- load the PDF ----
+  // ---- load the selected book ----
   useEffect(() => {
-    if (!id) { setStatus("error"); setError("No PDF selected."); return; }
+    if (!id) { setStatus("error"); setError("No book selected."); return; }
     let dead = false;
+    let book = null;
+    let rendition = null;
     (async () => {
       try {
-        const pdfjs = await loadPdfjs();
+        let meta = null;
+        try {
+          meta = (await api("/api/documents")).find((d) => d.id === id);
+        } catch {
+          try { meta = JSON.parse(localStorage.getItem("docs") || "[]").find((d) => d.id === id); } catch {}
+        }
+        const epub = meta?.format === "epub" || /\.epub$/i.test(meta?.title || "");
+        setIsEpub(epub);
+        setTitle(meta ? meta.title.replace(/\.(pdf|epub)$/i, "") : epub ? "EPUB book" : "PDF");
         let blob = null;
         try { blob = await idbGet("pdfs", id); } catch {}
         if (!blob) {
@@ -922,7 +1039,7 @@ function Reader() {
             res = await api(`/api/documents/${id}/file`, { raw: true });
           } catch (e) {
             if (e.status === 404 || e.status === 500) {
-              throw new Error("This PDF's file is no longer on the server. Go back to the library, delete it, and upload it again.");
+              throw new Error("This book's file is no longer on the server. Go back to the library, delete it, and upload it again.");
             }
             throw e;
           }
@@ -930,6 +1047,52 @@ function Reader() {
           try { await idbPut("pdfs", id, blob); } catch {}
         }
         const data = new Uint8Array(await blob.arrayBuffer());
+        const local = JSON.parse(localStorage.getItem("progress:" + id) || "null");
+        const forced = pageParam ? { page: Number(pageParam) || 1, idx: 0 } : null;
+        const start = forced || local || (meta ? { page: meta.last_page, idx: meta.last_paragraph } : { page: 1, idx: 0 });
+
+        if (epub) {
+          const { default: createBook } = await import("epubjs");
+          book = createBook(data);
+          await book.ready;
+          if (dead) { book.destroy(); return; }
+          epubRef.current = book;
+          numRef.current = book.spine.length;
+          setNumPages(book.spine.length);
+          setChapters(epubChapters(book));
+          localStorage.setItem("last", id);
+          localStorage.setItem("pages:" + id, String(book.spine.length));
+          const host = await new Promise((resolve) => requestAnimationFrame(() => resolve(epubRootRef.current)));
+          if (!host) throw new Error("The EPUB reader could not be initialized.");
+          rendition = book.renderTo(host, { width: "100%", height: "100%", flow: "paginated", spread: "none" });
+          renditionRef.current = rendition;
+          rendition.on("relocated", async (location) => {
+            const section = location.start?.cfi ? book.spine.get(location.start.cfi) : null;
+            if (!section) return;
+            const currentPage = section.index + 1;
+            if (currentPage !== pos.current.page) {
+              try { show(currentPage, 0, await getParas(currentPage)); } catch (error) {
+                if (!dead) setError(error.message || "Could not read this EPUB chapter.");
+              }
+            }
+          });
+          let p = Math.min(Math.max(1, Number(start.page) || 1), book.spine.length);
+          let ps = await getParas(p);
+          let startIdx = Math.min(start.idx || 0, Math.max(0, ps.length - 1));
+          if (!ps.length) {
+            const found = await findTextPage(p, 1, 60);
+            if (found) { p = found.page; ps = found.paras; startIdx = 0; }
+          }
+          show(p, startIdx, ps);
+          await displayEpubChapter(p);
+          if (dead) return;
+          setStatus("ready");
+          if (sp.get("autoplay") === "1") setTimeout(() => { if (!dead) play(p, startIdx); }, 220);
+          api(`/api/documents/${id}/opened`, { method: "POST" }).catch(() => {});
+          return;
+        }
+
+        const pdfjs = await loadPdfjs();
         const task = pdfjs.getDocument({ data });
         task.onPassword = (update, reason) => {
           const pw = window.prompt(reason === 2 ? "Wrong password. Try again:" : "This PDF is password-protected. Enter the password:");
@@ -944,17 +1107,6 @@ function Reader() {
         setNumPages(pdf.numPages);
         localStorage.setItem("last", id);
         localStorage.setItem("pages:" + id, String(pdf.numPages));
-
-        let meta = null;
-        try {
-          meta = (await api("/api/documents")).find((d) => d.id === id);
-        } catch {
-          meta = JSON.parse(localStorage.getItem("docs") || "[]").find((d) => d.id === id);
-        }
-        const local = JSON.parse(localStorage.getItem("progress:" + id) || "null");
-        const forced = pageParam ? { page: Number(pageParam) || 1, idx: 0 } : null;
-        const start = forced || local || (meta ? { page: meta.last_page, idx: meta.last_paragraph } : { page: 1, idx: 0 });
-        setTitle(meta ? meta.title.replace(/\.pdf$/i, "") : "PDF");
 
         let p = Math.min(Math.max(1, start.page), pdf.numPages);
         let ps = await getParas(p);
@@ -971,7 +1123,7 @@ function Reader() {
       } catch (e) {
         if (!dead) {
           setStatus("error");
-          setError(e.name === "PasswordException" ? "This PDF needs a password. Reload the page to try again." : e.message || "Could not open this PDF.");
+          setError(e.name === "PasswordException" ? "This PDF needs a password. Reload the page to try again." : e.message || "Could not open this book.");
         }
       }
     })();
@@ -979,6 +1131,10 @@ function Reader() {
       dead = true;
       run.current++;
       clearTimeout(sleepTimer.current);
+      rendition?.destroy();
+      book?.destroy();
+      epubRef.current = null;
+      renditionRef.current = null;
       if (window.speechSynthesis) window.speechSynthesis.cancel();
     };
   }, [id]);
@@ -1052,19 +1208,19 @@ function Reader() {
         </Link>
         <div className="t">
           <b>{title || "Loading..."}</b>
-          <span className="muted sm">Page {page} of {numPages || "..."}</span>
+          <span className="muted sm">{isEpub ? "Chapter" : "Page"} {page} of {numPages || "..."}</span>
         </div>
         <div className="reader-right-tools">
           <div className="page-nav-pill" role="group" aria-label="Page navigation">
-            <button type="button" className="pnav-btn" aria-label="Previous page" title="Previous page" onClick={() => goPage(page - 1, -1)}>
+            <button type="button" className="pnav-btn" aria-label={isEpub ? "Previous chapter" : "Previous page"} title={isEpub ? "Previous chapter" : "Previous page"} onClick={() => goPage(page - 1, -1)}>
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
             </button>
             <input
-              className="pg" type="number" min="1" max={numPages || 1} value={pageInput} aria-label="Go to page"
+              className="pg" type="number" min="1" max={numPages || 1} value={pageInput} aria-label={isEpub ? "Go to chapter" : "Go to page"}
               onChange={(e) => setPageInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") goPage(pageInput); }}
             />
-            <button type="button" className="pnav-btn" aria-label="Next page" title="Next page" onClick={() => goPage(page + 1, 1)}>
+            <button type="button" className="pnav-btn" aria-label={isEpub ? "Next chapter" : "Next page"} title={isEpub ? "Next chapter" : "Next page"} onClick={() => goPage(page + 1, 1)}>
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
             </button>
           </div>
@@ -1076,28 +1232,25 @@ function Reader() {
       </div>
 
       <div className="reader-stage">
-        {status === "ready" && <PageRail pdf={pdfRef.current} numPages={numPages} currentPage={page} onSelect={(nextPage) => goPage(nextPage)} />}
-        <main ref={textRef} className={"rtext" + (panel === "notes" || panel === "study" ? " pad" : "") + (pageZoom > 1 ? " zoomed" : "")}>
-        {status === "loading" && <p className="muted">Opening your PDF...</p>}
+        {status === "ready" && !isEpub && <PageRail pdf={pdfRef.current} numPages={numPages} currentPage={page} onSelect={(nextPage) => goPage(nextPage)} />}
+        {status === "ready" && isEpub && <EpubChapterRail chapters={chapters} currentPage={page} onSelect={(nextPage) => goPage(nextPage)} />}
+        <main ref={textRef} className={"rtext" + (panel === "notes" || panel === "study" ? " pad" : "")}>
+        {status === "loading" && <p className="muted">Opening your {isEpub ? "EPUB book" : "PDF"}...</p>}
         {error && <p className="err" role="alert">{error}</p>}
-        {status === "ready" && (
-          <div className="reader-zoom-controls" role="group" aria-label="PDF page zoom">
-            <button type="button" aria-label="Zoom out on PDF page" disabled={pageZoom <= 1} onClick={() => setPageZoom((zoom) => Math.max(1, Math.round((zoom - 0.25) * 100) / 100))}>−</button>
-            <output>{Math.round(pageZoom * 100)}%</output>
-            <button type="button" aria-label="Zoom in on PDF page" disabled={pageZoom >= 3} onClick={() => setPageZoom((zoom) => Math.min(3, Math.round((zoom + 0.25) * 100) / 100))}>+</button>
-            {pageZoom > 1 && <button type="button" onClick={() => setPageZoom(1)}>Fit width</button>}
-          </div>
+        {status === "ready" && !isEpub && pdfRef.current && (
+          <PdfPageView pdf={pdfRef.current} pageNumber={page} paras={paras} activeIdx={idx} activeChunk={chunk} hlEnabled={hl} onSelectPara={(i) => play(page, i, 0)} verses={verses} />
         )}
-        {status === "ready" && pdfRef.current && (
-          <PdfPageView pdf={pdfRef.current} pageNumber={page} paras={paras} activeIdx={idx} activeChunk={chunk} hlEnabled={hl} onSelectPara={(i) => play(page, i, 0)} verses={verses} zoom={pageZoom} />
+        {isEpub && <div ref={epubRootRef} className="epub-reader-view" aria-label="EPUB reader" />}
+        {isEpub && paras.length === 0 && status === "ready" && !error && (
+          <p className="muted" style={{ marginTop: 12 }}>This chapter has no selectable text, but you can still read it in the book view.</p>
         )}
-        {paras.length === 0 && status === "ready" && !error && (
+        {paras.length === 0 && status === "ready" && !error && !isEpub && (
           <p className="muted" style={{ marginTop: 12 }}>This page has no readable text (a cover, a picture or a scanned page). Use the page arrows to jump to the next page with text.</p>
         )}
         </main>
       </div>
 
-      <div className="right-tray-dock">
+      <div className={"right-tray-dock" + (panel === "study" ? " study-open" : "")}>
         {!panel && status === "ready" && (
           <div className="dock-fabs">
             <button className="fab2 docked-pencil" aria-label="Study: summary, reflection and verses" title="Study: summary, reflection and verses" onClick={() => openStudy()}><Icon d={P.study} /></button>
@@ -1109,7 +1262,7 @@ function Reader() {
         <div className="tray-resizer" role="separator" aria-orientation="vertical" aria-label="Resize audio player" onPointerDown={startTrayResize} title="Drag to resize sound tray" />
         <div className="in">
           <div className="tray-head">
-            <span className="muted sm">P{paras.length ? idx + 1 : 0}/{paras.length} · Pg {page}/{numPages || "..."}</span>
+            <span className="muted sm">{isEpub ? `Ch ${page}/${numPages || "..."}` : `P${paras.length ? idx + 1 : 0}/${paras.length} · Pg ${page}/${numPages || "..."}`}</span>
             <button type="button" className="tray-min" onClick={() => setTrayCompact((c) => !c)} aria-label={trayCompact ? "Expand audio tray" : "Minimize audio tray"}>
               {trayCompact ? "Expand" : "Minimize"}
             </button>
@@ -1117,13 +1270,13 @@ function Reader() {
           {!trayCompact && (
             <>
               <label className="page-seek">
-                <span>Pg <b>{seekPage}</b></span>
-                <input type="range" min="1" max={numPages || 1} value={Math.min(seekPage, numPages || 1)} aria-label="Jump to page"
+                <span>{isEpub ? "Ch" : "Pg"} <b>{seekPage}</b></span>
+                <input type="range" min="1" max={numPages || 1} value={Math.min(seekPage, numPages || 1)} aria-label={isEpub ? "Jump to chapter" : "Jump to page"}
                   onChange={(e) => setSeekPage(Number(e.target.value))}
                   onPointerUp={(e) => goPage(Number(e.currentTarget.value))}
                   onKeyUp={(e) => goPage(Number(e.currentTarget.value))} />
               </label>
-              <div className="wave" role="img" aria-label={`Progress on this page, ${pct} percent`}>
+              <div className="wave" role="img" aria-label={`Progress on this ${isEpub ? "chapter" : "page"}, ${pct} percent`}>
                 {BARS.slice(0, 28).map((h, i) => <i key={i} className={(i / 28) * 100 < pct ? "on" : ""} style={{ height: Math.max(8, Math.round(h * 1.3)) }} />)}
               </div>
             </>

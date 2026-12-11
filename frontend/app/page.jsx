@@ -42,7 +42,6 @@ const P = {
 const NAV = {
   home: <><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" /></>,
   pdfs: <><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4M9 12h6M9 16h6" /></>,
-  books: <><path d="M4.5 4h5v16h-5zM11.5 4h4v16h-4zM17 5.5l3-.8 2.7 15-3 .8z" /></>,
   sermons: <><path d="M4 15v-3a8 8 0 0116 0v3" /><rect x="3" y="14" width="4" height="6" rx="1.5" /><rect x="17" y="14" width="4" height="6" rx="1.5" /></>,
   more: <><circle cx="5" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="19" cy="12" r="1.3" /></>,
   library: <><path d="M5 5.5A2.5 2.5 0 017.5 3H11v18H7.5A2.5 2.5 0 015 18.5z" /><path d="M13 3h3.5A2.5 2.5 0 0119 5.5v13a2.5 2.5 0 01-2.5 2.5H13z" /><path d="M8 7h.5M16 7h.5" /></>,
@@ -93,25 +92,41 @@ function notifyCoverReady(id, blob) {
   if (subs) subs.forEach((fn) => fn(blob));
 }
 
-function ensureCoverBlob(id, sourceUrl, onPageCount) {
+function ensureCoverBlob(id, onPageCount, format) {
   if (coverJobs.has(id)) return coverJobs.get(id);
   const job = (async () => {
     let blob = await idbGet("covers", id);
     const hasPages = Boolean(Number(localStorage.getItem("pages:" + id)));
-    if (blob && hasPages) return blob;
+    if (blob && (format === "epub" || hasPages)) return blob;
 
     return enqueueCoverWork(async () => {
       let cachedBlob = await idbGet("covers", id);
+      if (format === "epub") {
+        let epubBlob = await idbGet("pdfs", id);
+        if (!epubBlob) {
+          const response = await api(`/api/documents/${id}/file`, { raw: true });
+          epubBlob = await response.blob();
+        }
+        const { default: createBook } = await import("epubjs");
+        const book = createBook(new Uint8Array(await epubBlob.arrayBuffer()));
+        try {
+          await book.ready;
+          const coverUrl = await book.coverUrl();
+          if (!coverUrl) return cachedBlob;
+          const response = await fetch(coverUrl);
+          if (!response.ok) throw new Error("Could not load the EPUB cover.");
+          cachedBlob = await response.blob();
+          await idbPut("covers", id, cachedBlob);
+          notifyCoverReady(id, cachedBlob);
+          return cachedBlob;
+        } finally {
+          book.destroy();
+        }
+      }
       let pdfBlob = await idbGet("pdfs", id);
       if (!pdfBlob && (!cachedBlob || !Number(localStorage.getItem("pages:" + id)))) {
-        if (sourceUrl) {
-          const response = await fetch(sourceUrl);
-          if (!response.ok) throw new Error("Could not load sample PDF.");
-          pdfBlob = await response.blob();
-        } else {
-          const response = await api(`/api/documents/${id}/file`, { raw: true });
-          pdfBlob = await response.blob();
-        }
+        const response = await api(`/api/documents/${id}/file`, { raw: true });
+        pdfBlob = await response.blob();
       }
       if (pdfBlob) {
         const pdfjs = await loadPdfjs();
@@ -148,7 +163,7 @@ function ensureCoverBlob(id, sourceUrl, onPageCount) {
   return job;
 }
 
-function Cover({ id, title, children, onPageCount, sourceUrl }) {
+function Cover({ id, title, format, children, onPageCount }) {
   const h = hash(id);
   const ref = useRef(null);
   const [src, setSrc] = useState("");
@@ -170,7 +185,7 @@ function Cover({ id, title, children, onPageCount, sourceUrl }) {
 
     async function createCover() {
       try {
-        const blob = await ensureCoverBlob(id, sourceUrl, onPageCount);
+        const blob = await ensureCoverBlob(id, onPageCount, format);
         applyBlob(blob);
       } catch {}
     }
@@ -193,7 +208,7 @@ function Cover({ id, title, children, onPageCount, sourceUrl }) {
       coverListeners.get(id)?.delete(applyBlob);
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [id, onPageCount, sourceUrl]);
+  }, [id, onPageCount, format]);
 
   return (
     <span ref={ref} className="cover-art">
@@ -208,36 +223,13 @@ function Cover({ id, title, children, onPageCount, sourceUrl }) {
   );
 }
 const coverClass = (id) => "cv c" + (hash(id) % 4);
-const cleanTitle = (t) => t.replace(/\.pdf$/i, "");
+const cleanTitle = (t) => t.replace(/\.(pdf|epub)$/i, "");
 const fmtSize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
 const dayKey = (offset = 0) => {
   const date = new Date();
   date.setDate(date.getDate() + offset);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 };
-const DEMO_WEEK = [
-  { label: "Mon", count: 2 },
-  { label: "Tue", count: 4 },
-  { label: "Wed", count: 3 },
-  { label: "Thu", count: 6 },
-  { label: "Fri", count: 2 },
-  { label: "Sat", count: 7 },
-  { label: "Sun", count: 3 },
-];
-const SAMPLE_BOOKS = [
-  {
-    id: "sample-garden-notes",
-    title: "Garden Notes",
-    description: "A short sample PDF with a page-one cover preview.",
-    file: "/samples/Sample-1-Garden-Notes.pdf",
-  },
-  {
-    id: "sample-money-basics",
-    title: "Money Basics",
-    description: "A second sample PDF, ready to open in your browser.",
-    file: "/samples/Sample-2-Money-Basics.pdf",
-  },
-];
 const NOTE_LAYOUTS = [
   { id: "clipped", name: "Bookmarks", description: "Silk ribbons with notched tails" },
   { id: "hanging", name: "Hanging", description: "Notes suspended on strings" },
@@ -261,12 +253,6 @@ const DEMO_NOTES = [
   { id: "sample-15", title: "Words Worth Carrying", page: 74, body: "Keep the words that make you kinder. Let the rest pass through like weather.", tone: "green" },
   { id: "sample-16", title: "Room to Grow", page: 29, body: "You can be grateful for how far you have come and still make room for who you are becoming.", tone: "lavender" },
 ];
-const DEMO_QUOTE = {
-  text: "Every page is a small door. Each day you return, the world on the other side grows a little wider.",
-  title: "A sample reflection",
-  page: "—",
-};
-
 const WAVE = [30, 56, 78, 44, 64, 90, 52, 36, 70, 48, 84, 40, 60, 28, 74, 46, 58, 34];
 const MINI = [12, 24, 32, 18, 28, 14, 22, 10];
 
@@ -499,7 +485,7 @@ function AuthForm({ onDone }) {
 function Library({ onLogout, user }) {
   const [docs, setDocs] = useState([]);
   const [sections, setSections] = useState([]);
-  const [groups, setGroups] = useState([]);
+  const [memberGroups, setMemberGroups] = useState([]);
   const [sermons, setSermons] = useState([]);
   const [more, setMore] = useState(false);
   const [offline, setOffline] = useState(new Set());
@@ -511,7 +497,6 @@ function Library({ onLogout, user }) {
   const [noteLayout, setNoteLayout] = useState("hanging");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
-  const [libraryLoaded, setLibraryLoaded] = useState(false);
   const [theme, setTheme] = useState("light");
   const [activity, setActivity] = useState({});
   const [, setPageStatsVersion] = useState(0);
@@ -532,6 +517,7 @@ function Library({ onLogout, user }) {
   const [miniPage, setMiniPage] = useState(1);
   const [miniSpeed, setMiniSpeed] = useState("1");
   const quoteAttempted = useRef(false);
+  const ownDocs = docs.filter((document) => !document.shared);
 
   const loadNotes = useCallback(async () => {
     try {
@@ -551,7 +537,11 @@ function Library({ onLogout, user }) {
         setMsg("Could not reach the server. Showing your saved library.");
       }
     }
-    for (const [path, set] of [["/api/sections", setSections], ["/api/groups", setGroups], ["/api/sermons", setSermons]]) {
+    for (const [path, set] of [
+      ["/api/sections", setSections],
+      ["/api/groups/mine", setMemberGroups],
+      ["/api/sermons", setSermons],
+    ]) {
       try {
         const value = await api(path);
         set(value);
@@ -565,8 +555,17 @@ function Library({ onLogout, user }) {
     } catch {}
     await loadNotes();
     if (navigator.onLine) syncNotes().then(loadNotes);
-    setLibraryLoaded(true);
   }, [loadNotes]);
+
+  const refreshDocuments = useCallback(async () => {
+    try {
+      const documents = await api("/api/documents");
+      setDocs(documents);
+      localStorage.setItem("docs", JSON.stringify(documents));
+    } catch (error) {
+      if (error.status !== 401) setMsg(error.message || "Could not refresh your shared books.");
+    }
+  }, []);
 
   useEffect(() => {
     setTheme(getTheme());
@@ -585,6 +584,21 @@ function Library({ onLogout, user }) {
     setMiniSpeed(localStorage.getItem("tts:rate") || "1");
     load();
   }, [load]);
+
+  useEffect(() => {
+    let refreshing = false;
+    const refresh = () => {
+      if (document.visibilityState !== "visible" || refreshing) return;
+      refreshing = true;
+      refreshDocuments().finally(() => { refreshing = false; });
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [refreshDocuments]);
 
   async function upload(e, section = "") {
     const file = e.target.files && e.target.files[0];
@@ -632,36 +646,6 @@ function Library({ onLogout, user }) {
     }
   }
 
-  async function regroup(id, groups) {
-    setDocs((items) => items.map((d) => (d.id === id ? { ...d, groups } : d)));
-    try {
-      await api(`/api/documents/${id}`, { method: "PATCH", body: { groups } });
-    } catch (err) {
-      setMsg(err.message);
-      load();
-    }
-  }
-
-  async function retype(id, kind) {
-    setDocs((items) => items.map((d) => (d.id === id ? { ...d, kind } : d)));
-    try {
-      await api(`/api/documents/${id}`, { method: "PATCH", body: { kind } });
-    } catch (err) {
-      setMsg(err.message);
-      load();
-    }
-  }
-
-  async function sortInto(id, section) {
-    setDocs((items) => items.map((d) => (d.id === id ? { ...d, section } : d)));
-    try {
-      await api(`/api/documents/${id}`, { method: "PATCH", body: { section } });
-    } catch (err) {
-      setMsg(err.message);
-      load();
-    }
-  }
-
   const sermonPosition = useCallback((id, position) => {
     setSermons((items) => items.map((s) => (s.id === id ? { ...s, position } : s)));
   }, []);
@@ -684,19 +668,20 @@ function Library({ onLogout, user }) {
   }
 
   const pickBookQuote = useCallback(async () => {
-    if (!docs.length) return;
+    if (!ownDocs.length) return;
     setQuoteBusy(true);
     setQuoteError("");
     try {
-      const exclude = bookQuote?.key ? `?exclude_key=${encodeURIComponent(bookQuote.key)}` : "";
-      const passage = await api(`/api/documents/passage${exclude}`);
+      const params = new URLSearchParams({ own_only: "true" });
+      if (bookQuote?.key) params.set("exclude_key", bookQuote.key);
+      const passage = await api(`/api/documents/passage?${params}`);
       setBookQuote({ ...passage, title: cleanTitle(passage.title) });
     } catch (error) {
       setQuoteError(error.message || "Could not find a passage in your books.");
     } finally {
       setQuoteBusy(false);
     }
-  }, [bookQuote?.key, docs.length]);
+  }, [bookQuote?.key, ownDocs.length]);
 
   async function changePassword(event) {
     event.preventDefault();
@@ -726,18 +711,17 @@ function Library({ onLogout, user }) {
   }
 
   useEffect(() => {
-    if (tab === "library" && docs.length && !quoteAttempted.current) {
+    if (tab === "library" && ownDocs.length && !quoteAttempted.current) {
       quoteAttempted.current = true;
       pickBookQuote();
     }
-  }, [tab, docs.length, pickBookQuote]);
+  }, [tab, ownDocs.length, pickBookQuote]);
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  const demoMode = libraryLoaded && docs.length === 0;
-  const displayedQuote = bookQuote || (demoMode ? DEMO_QUOTE : null);
+  const displayedQuote = bookQuote;
   const lastId = typeof window !== "undefined" ? localStorage.getItem("last") : null;
-  const last = docs.find((d) => d.id === lastId);
+  const last = ownDocs.find((d) => d.id === lastId);
   const lastPages = last ? Number(localStorage.getItem("pages:" + last.id)) || 0 : 0;
   const started = (d) => d.last_page > 1 || d.last_paragraph > 0;
   const todayPages = (activity[dayKey()] || []).length;
@@ -748,7 +732,7 @@ function Library({ onLogout, user }) {
     streakOffset--;
   }
 
-  let shown = docs.filter((d) => d.title.toLowerCase().includes(query.trim().toLowerCase()));
+  let shown = (tab === "library" ? ownDocs : docs).filter((d) => d.title.toLowerCase().includes(query.trim().toLowerCase()));
   if (tab === "offline") shown = shown.filter((d) => offline.has(d.id));
   if (filter === "progress") shown = shown.filter(started);
   if (filter === "unread") shown = shown.filter((d) => !started(d));
@@ -760,8 +744,8 @@ function Library({ onLogout, user }) {
   const titleOf = (id) => (docs.find((d) => d.id === id) || {}).title || "PDF";
   const pagesFor = (id) => typeof window !== "undefined" ? Number(localStorage.getItem("pages:" + id)) || 0 : 0;
   const onPageCount = useCallback(() => setPageStatsVersion((version) => version + 1), []);
-  const totalPages = docs.reduce((total, doc) => total + pagesFor(doc.id), 0);
-  const pagesRead = docs.reduce((total, doc) => {
+  const totalPages = ownDocs.reduce((total, doc) => total + pagesFor(doc.id), 0);
+  const pagesRead = ownDocs.reduce((total, doc) => {
     let currentPage = doc.last_page || 0;
     if (typeof window !== "undefined") {
       try {
@@ -780,7 +764,7 @@ function Library({ onLogout, user }) {
       count: (activity[dayKey(offset)] || []).length,
     };
   });
-  const weekData = demoMode ? DEMO_WEEK : liveWeekData;
+  const weekData = liveWeekData;
   const weeklyPages = weekData.reduce((total, day) => total + day.count, 0);
   const PIE_COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4", "#f97316"];
   let chartAngle = 0;
@@ -790,17 +774,14 @@ function Library({ onLogout, user }) {
     return `${PIE_COLORS[index % PIE_COLORS.length]} ${start}deg ${chartAngle}deg`;
   });
   const pieBackground = weeklyPages ? `conic-gradient(${pieSegments.join(",")})` : "conic-gradient(var(--surface2) 0deg 360deg)";
-  const journey = demoMode
-    ? { books: 4, pages: 1240, completion: 46, minutes: 218 }
-    : { books: docs.length, pages: pagesRead, completion, minutes: minutesRead };
-  const displayedTodayPages = demoMode ? 3 : todayPages;
-  const displayedStreak = demoMode ? 4 : streak;
+  const journey = { books: ownDocs.length, pages: pagesRead, completion, minutes: minutesRead };
+  const displayedTodayPages = todayPages;
+  const displayedStreak = streak;
   const focusProgress = ((focusDuration * 60 - focusSeconds) / (focusDuration * 60)) * 100;
   const focusTime = `${String(Math.floor(focusSeconds / 60)).padStart(2, "0")}:${String(focusSeconds % 60).padStart(2, "0")}`;
-  const shelfTabs = [["pdfs", "PDFs", NAV.pdfs, docs.filter((d) => d.kind === "pdf").length],
-    ["books", "Books", NAV.books, docs.filter((d) => d.kind === "book").length],
-    ["sermons", "Sermons", NAV.sermons, sermons.length + docs.filter((d) => d.kind === "sermon").length],
-    ["studynotes", "Study notes", NAV.notes, docs.filter((d) => d.kind === "notes").length]];
+  const shelfTabs = [["pdfs", "Books", NAV.library, docs.filter((d) => (d.shared || d.shared_groups?.length) && (d.kind === "pdf" || d.kind === "book")).length],
+    ["sermons", "Sermons", NAV.sermons, sermons.length],
+    ["studynotes", "Study notes", NAV.notes, docs.filter((d) => (d.shared || d.shared_groups?.length) && d.kind === "notes").length]];
   const toolTabs = [["search", "Search", NAV.search], ["notes", "Notes", NAV.notes], ["diary", "Diary", NAV.diary], ["offline", "Offline", NAV.offline], ["settings", "Settings", NAV.settings]];
   const go = (k) => { setTab(k); setMore(false); if (k === "notes") loadNotes(); };
   const sideTab = ([k, label, d, n]) => (
@@ -927,14 +908,14 @@ function Library({ onLogout, user }) {
               <div className="greet">{tab === "offline" ? "Available without internet" : greeting}</div>
               <h1 className="title library-title"><span className="page-title-icon"><Icon size={20} d={P.book} /></span>{tab === "offline" ? "Offline books" : "Your reading library"}</h1>
             </div>
-            {tab === "library" && <span className="library-count">{docs.length} {docs.length === 1 ? "book" : "books"}</span>}
+            {tab === "library" && <span className="library-count">{ownDocs.length} {ownDocs.length === 1 ? "book" : "books"}</span>}
           </div>
 
           {tab === "library" && (
             <div className="library-stats" aria-label="Library overview">
-              <div><span className="stat-icon"><Icon size={19} d={P.book} /></span><span><b>{docs.length}</b><small>Books saved</small></span></div>
-              <div><span className="stat-icon green"><Icon size={19} d={P.play} /></span><span><b>{docs.filter(started).length}</b><small>In progress</small></span></div>
-              <div><span className="stat-icon blue"><Icon size={19} d={P.download} /></span><span><b>{offline.size}</b><small>Available offline</small></span></div>
+              <div><span className="stat-icon"><Icon size={19} d={P.book} /></span><span><b>{ownDocs.length}</b><small>Books saved</small></span></div>
+              <div><span className="stat-icon green"><Icon size={19} d={P.play} /></span><span><b>{ownDocs.filter(started).length}</b><small>In progress</small></span></div>
+              <div><span className="stat-icon blue"><Icon size={19} d={P.download} /></span><span><b>{ownDocs.filter((d) => offline.has(d.id)).length}</b><small>Available offline</small></span></div>
             </div>
           )}
 
@@ -946,7 +927,6 @@ function Library({ onLogout, user }) {
                     <span className="settings-card-icon"><Icon size={20} d={P.spark} /></span>
                     <div><span className="eyebrow">YOUR READING RHYTHM</span><h2>This week, in pages</h2></div>
                   </div>
-                  {demoMode && <span className="sample-badge">SAMPLE</span>}
                 </div>
                 <div className="rhythm-summary">
                   <div className="goal-ring" style={{ "--goal-progress": `${Math.min(100, (displayedTodayPages / dailyGoal) * 100)}%` }}>
@@ -992,7 +972,6 @@ function Library({ onLogout, user }) {
                     </div>
                   </div>
                 )}
-                {demoMode && <p className="sample-caption">Sample activity preview · your reading data stays untouched.</p>}
               </section>
               <section className="settings-card quote-card">
                 <div className="insight-card-heading">
@@ -1000,7 +979,6 @@ function Library({ onLogout, user }) {
                     <span className="settings-card-icon quote-icon"><Icon size={20} d={P.book} /></span>
                     <div><span className="eyebrow">A LINE TO KEEP</span><h2>From your bookshelf</h2></div>
                   </div>
-                  {demoMode && <span className="sample-badge">SAMPLE</span>}
                 </div>
                 <div className="quote-art" aria-hidden="true"><span>“</span><i /><i /><i /></div>
                 {displayedQuote ? (
@@ -1011,10 +989,9 @@ function Library({ onLogout, user }) {
                 ) : (
                   <p className="quote-placeholder">{quoteBusy ? "Looking through your books for a passage…" : "No passage ready yet. Tap below to try again."}</p>
                 )}
-                {quoteError && !demoMode && <p className="quote-error" role="status">{quoteError}</p>}
-                {demoMode && <p className="sample-caption">Demo text only · add a book to see passages from your own library.</p>}
-                <button className="quote-refresh" disabled={quoteBusy} onClick={() => docs.length ? pickBookQuote() : setMsg("Add a PDF to discover passages from your own library.")}>
-                  <Icon size={16} d={P.spark} />{quoteBusy ? "Looking through your books…" : docs.length ? "Find another passage" : "Add a book for real passages"}
+                {quoteError && <p className="quote-error" role="status">{quoteError}</p>}
+                <button className="quote-refresh" disabled={quoteBusy || !ownDocs.length} onClick={() => ownDocs.length ? pickBookQuote() : setMsg("Add a PDF to discover passages from your own books.")}>
+                  <Icon size={16} d={P.spark} />{quoteBusy ? "Looking through your books…" : ownDocs.length ? "Find another passage" : "Add your first book"}
                 </button>
               </section>
             </div>
@@ -1023,14 +1000,14 @@ function Library({ onLogout, user }) {
           {last && (
             <div className="hero">
               <Link href={`/reader/?id=${last.id}`} className={coverClass(last.id)} aria-label={`Open ${last.title}`}>
-                <Cover id={last.id} title={last.title} onPageCount={onPageCount} />
+                <Cover id={last.id} title={last.title} format={last.format} onPageCount={onPageCount} />
               </Link>
               <div className="info">
                 <div>
                   <div className="eyebrow">PICK UP WHERE YOU LEFT OFF</div>
                   <div className="htitle">{cleanTitle(last.title)}</div>
                   <div className="muted sm" style={{ marginTop: 4 }}>
-                    Page {last.last_page}{lastPages ? ` of ${lastPages}` : ""}
+                    {last.format === "epub" ? "Chapter" : "Page"} {last.last_page}{lastPages ? ` of ${lastPages}` : ""}
                   </div>
                 </div>
                 <div className="row" style={{ gap: 12 }}>
@@ -1072,36 +1049,11 @@ function Library({ onLogout, user }) {
               <span className="muted">{query ? "Try another title or clear your search." : tab === "offline" ? "Save a book for reading anywhere, even without internet." : "Add a PDF to build your personal reading library."}</span>
             </div>
           )}
-          {tab === "library" && demoMode && !query && (
-            <section className="sample-shelf" aria-labelledby="sample-shelf-title">
-              <div className="sample-shelf-heading">
-                <div><span className="eyebrow">A SMALL PLACE TO BEGIN</span><h2 id="sample-shelf-title">Try a sample book</h2></div>
-                <span className="sample-badge">REAL PDFS</span>
-              </div>
-              <p className="sample-shelf-intro">Open a sample in your browser. These previews stay separate from your library and reading totals.</p>
-              <div className="sample-books">
-                {SAMPLE_BOOKS.map((book) => (
-                  <article className="sample-book" key={book.id}>
-                    <a className="sample-book-cover cv" href={book.file} target="_blank" rel="noreferrer" aria-label={`Open sample PDF: ${book.title}`}>
-                      <Cover id={book.id} title={book.title} sourceUrl={book.file}>
-                        <span className="sample-cover-label"><b>{book.title}</b><small>HIM MINISTRIES · SAMPLE PDF</small></span>
-                      </Cover>
-                    </a>
-                    <div className="sample-book-meta">
-                      <b>{book.title}</b>
-                      <p>{book.description}</p>
-                      <a href={book.file} target="_blank" rel="noreferrer">Open sample PDF</a>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </section>
-          )}
           <div className="grid">
             {shown.map((d) => (
               <div key={d.id}>
                 <Link href={`/reader/?id=${d.id}`} className={coverClass(d.id)} aria-label={`Open ${d.title}`}>
-                  <Cover id={d.id} title={d.title} onPageCount={onPageCount} />
+                  <Cover id={d.id} title={d.title} format={d.format} onPageCount={onPageCount} />
                   {offline.has(d.id) && <span className="badge">Offline</span>}
                 </Link>
                 <div className="book-meta">
@@ -1128,10 +1080,9 @@ function Library({ onLogout, user }) {
                 <div className="totals-heading">
                   <div className="totals-heading-top">
                     <span className="eyebrow">YOUR READING JOURNEY</span>
-                    {demoMode && <span className="sample-badge">SAMPLE PREVIEW</span>}
                   </div>
                   <h2>The story in your reading</h2>
-                  <p>{demoMode ? "Illustrative numbers only; your real library stays untouched." : "A quiet record of the pages you have actually read."}</p>
+                  <p>A quiet record of the pages you have actually read.</p>
                 </div>
                 <div className="totals-grid">
                   <div className="total-item"><span className="total-icon journey-books"><Icon size={18} d={JOURNEY_ICONS.books} /></span><span><b>{journey.books}</b><small>Books in library</small></span></div>
@@ -1177,8 +1128,8 @@ function Library({ onLogout, user }) {
       ) : null}
 
       {SHELF_KIND[tab] && (
-        <Shelves kind={SHELF_KIND[tab]} docs={docs} sermons={sermons} sections={sections} groupList={groups}
-          streak={streak} setTab={go} onUpload={upload} onSection={sortInto} onKind={retype} onGroups={regroup} onSermonPosition={sermonPosition} busy={busy} />
+        <Shelves kind={SHELF_KIND[tab]} docs={docs} sermons={sermons} sections={sections} memberGroups={memberGroups}
+          streak={streak} setTab={go} onSermonPosition={sermonPosition} />
       )}
 
       {tab === "search" && <DeepSearch />}
@@ -1316,24 +1267,24 @@ function Library({ onLogout, user }) {
       )}
 
       {(tab === "library" || tab === "offline") && (
-        <label className="upload" aria-label="Add PDF">
+        <label className="upload" aria-label="Add a book">
           {busy ? "…" : <Icon size={26} d={P.plus} />}
-          <input id="pdf-upload" type="file" accept="application/pdf" onChange={upload} hidden disabled={busy} />
+          <input id="book-upload" type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" onChange={upload} hidden disabled={busy} />
         </label>
       )}
 
       {tab === "library" && last && (
         <div className="mini-player" aria-label="Continue listening">
           <Link href={`/reader/?id=${last.id}`} className={"mini-cover " + coverClass(last.id)} aria-label={`Open ${last.title}`}>
-            <Cover id={last.id} title={last.title} onPageCount={onPageCount} />
+            <Cover id={last.id} title={last.title} format={last.format} onPageCount={onPageCount} />
           </Link>
           <div className="mini-book">
             <b>{cleanTitle(last.title)}</b>
-            <span className="muted sm">Page {miniPage}{lastPages ? ` of ${lastPages}` : ""}</span>
+            <span className="muted sm">{last.format === "epub" ? "Chapter" : "Page"} {miniPage}{lastPages ? ` of ${lastPages}` : ""}</span>
           </div>
           <label className="mini-timeline">
             <span className="sr-only">Reading position</span>
-            <input type="range" min="1" max={lastPages || Math.max(last.last_page + 5, 10)} value={Math.min(miniPage, lastPages || Math.max(last.last_page + 5, 10))} aria-label="Scrub to a page"
+            <input type="range" min="1" max={lastPages || Math.max(last.last_page + 5, 10)} value={Math.min(miniPage, lastPages || Math.max(last.last_page + 5, 10))} aria-label={last.format === "epub" ? "Scrub to a chapter" : "Scrub to a page"}
               onChange={(e) => setMiniPage(Number(e.target.value))}
               onPointerUp={(e) => seekLast(Number(e.currentTarget.value))}
               onKeyUp={(e) => seekLast(Number(e.currentTarget.value))} />

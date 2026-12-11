@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.storage import get_storage
+from app.modules.auth.groups import group_names_for
 from app.modules.auth.deps import current_user, require_app
 from app.modules.auth.models import User
 from app.modules.library import service
@@ -24,8 +25,14 @@ def sections(user: User = Depends(current_user)):
 
 @router.get("/groups")
 def groups(user: User = Depends(current_user)):
-    """The second label (Intercession / Family, Warfare / Men, ...); a book can be in several."""
+    """Optional topic labels owners can add while sorting a document."""
     return GROUPS
+
+
+@router.get("/groups/mine")
+def my_groups(user: User = Depends(library_user), db: Session = Depends(get_db)):
+    """The actual access groups this library user belongs to."""
+    return group_names_for(db, user)
 
 
 @router.get("/documents", response_model=list[DocumentOut])
@@ -34,8 +41,8 @@ def list_documents(user: User = Depends(library_user), db: Session = Depends(get
 
 
 @router.get("/documents/passage", response_model=PassageOut)
-def discover_passage(exclude_key: str = "", user: User = Depends(library_user), db: Session = Depends(get_db)):
-    return service.discover_passage(db, user, exclude_key)
+def discover_passage(exclude_key: str = "", own_only: bool = False, user: User = Depends(library_user), db: Session = Depends(get_db)):
+    return service.discover_passage(db, user, exclude_key, own_only)
 
 
 @router.post("/documents", response_model=DocumentOut)
@@ -47,7 +54,8 @@ async def upload_document(file: UploadFile = File(...), section: str = Form(""),
 
 @router.get("/documents/{doc_id}/file")
 def download_document(doc_id: str, user: User = Depends(library_user), db: Session = Depends(get_db)):
-    return get_storage().response(service.file_key_for_download(db, user, doc_id), "application/pdf")
+    key, media_type = service.file_for_download(db, user, doc_id)
+    return get_storage().response(key, media_type)
 
 
 @router.post("/documents/{doc_id}/opened", status_code=204)

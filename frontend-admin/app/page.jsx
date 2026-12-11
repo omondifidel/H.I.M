@@ -40,7 +40,7 @@ function Overview({ data, error, onNavigate }) {
     { label: "Active accounts", value: data.active_users, icon: "people", go: "people" },
     { label: "Admins", value: data.admins, icon: "people", go: "people" },
     { label: "Waiting to join", value: data.pending_invites, icon: "invites", go: "invites" },
-    { label: "Library PDFs", value: data.documents, icon: "books", go: "books" },
+    { label: "Library Books", value: data.documents, icon: "books", go: "books" },
     { label: "Study notes", value: data.notes, icon: "note", go: "usage" },
     { label: "Recordings transcribed", value: data.transcriptions || 0, icon: "mic", go: "usage" },
     { label: "Minutes transcribed", value: data.minutes_transcribed || 0, icon: "mic", go: "usage" },
@@ -74,7 +74,7 @@ function Overview({ data, error, onNavigate }) {
           <span className="muted sm">Pre-approve an email for Library or Transcribe access.</span>
         </button>
         <button type="button" className="qcard" onClick={() => onNavigate("books")}>
-          <b>+ Upload a PDF book</b>
+          <b>+ Upload a book</b>
           <span className="muted sm">Publish new study material to everyone or specific groups.</span>
         </button>
         <button type="button" className="qcard" onClick={() => onNavigate("notifications")}>
@@ -150,7 +150,7 @@ function People({ me, onRefreshCounts }) {
                       {u.is_active ? <span className="badge ok">Active</span> : <span className="badge off">Disabled</span>}
                     </div>
                     <div className="muted sm" style={{ marginTop: 3 }}>
-                      Joined {when(u.created_at)} · Last sign-in {when(u.last_login_at)} · {u.documents} PDFs
+                      Joined {when(u.created_at)} · Last sign-in {when(u.last_login_at)} · {u.documents} books
                     </div>
                   </div>
                 </div>
@@ -396,9 +396,9 @@ function Books({ onRefreshCounts }) {
   return (
     <div className="gap">
       <div className="card form">
-        <b>Publish a PDF to the library</b>
-        <p className="muted sm" style={{ margin: 0 }}>Upload a PDF document and configure who can read it. Member-uploaded books also appear below.</p>
-        <label className="btn" style={{ alignSelf: "flex-start" }}>{busy ? "Uploading PDF..." : "+ Choose a PDF"}<input type="file" accept="application/pdf" hidden onChange={upload} disabled={busy} /></label>
+        <b>Publish a book to the library</b>
+        <p className="muted sm" style={{ margin: 0 }}>Upload a PDF or EPUB and configure who can read it. Member-uploaded books also appear below.</p>
+        <label className="btn" style={{ alignSelf: "flex-start" }}>{busy ? "Uploading book..." : "+ Choose a book"}<input type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" hidden onChange={upload} disabled={busy} /></label>
       </div>
 
       <div className="toolbar">
@@ -418,7 +418,7 @@ function Books({ onRefreshCounts }) {
           <div className="card urow" key={b.id}>
             <div className="irow" style={{ alignItems: "flex-start" }}>
               <div style={{ minWidth: 0 }}>
-                <b style={{ wordBreak: "break-word", fontSize: 15 }}>{b.title.replace(/\.pdf$/i, "")}</b>
+                <b style={{ wordBreak: "break-word", fontSize: 15 }}>{b.title.replace(/\.(pdf|epub)$/i, "")}</b>
                 <div className="muted sm" style={{ marginTop: 3 }}>
                   {size(b.size)} · uploaded by {b.owner_email} · {when(b.created_at)} · opened {b.opens} {b.opens === 1 ? "time" : "times"} ({b.readers} {b.readers === 1 ? "reader" : "readers"})
                 </div>
@@ -494,7 +494,7 @@ function Usage() {
             <table className="tbl"><thead><tr><th>Book</th><th className="n">Opened</th><th className="n">Readers</th></tr></thead>
               <tbody>
                 {data.top_books.length === 0 && <tr><td colSpan={3} className="muted">Nothing opened in this period.</td></tr>}
-                {data.top_books.map((b) => <tr key={b.id}><td>{b.title.replace(/\.pdf$/i, "")}</td><td className="n">{b.opens}</td><td className="n">{b.readers}</td></tr>)}
+                {data.top_books.map((b) => <tr key={b.id}><td>{b.title.replace(/\.(pdf|epub)$/i, "")}</td><td className="n">{b.opens}</td><td className="n">{b.readers}</td></tr>)}
               </tbody></table>
           </div>
           <div className="card wide">
@@ -622,7 +622,7 @@ const TITLES = {
   overview: ["Overview", "Live snapshot of HIM Ministries members, library documents, and sermon transcriptions."],
   people: ["People & Access", "Manage member accounts, admin privileges, and app permissions."],
   groups: ["Ministry Groups", "Organize members into teams for instant document sharing."],
-  books: ["Library Books", "Upload PDFs and control who can read each resource."],
+  books: ["Library Books", "Upload PDFs or EPUBs and control who can read each resource."],
   usage: ["Usage Analytics", "Track daily reading activity, top books, and active members."],
   invites: ["Add People", "Pre-approve member emails for instant registration."],
   notifications: ["Notifications", "Send announcements and study alerts across HIM Ministries."],
