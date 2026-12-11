@@ -14,10 +14,10 @@ jobs:
     steps:
       - name: Ping application health endpoint
         env:
-          APP_HEALTH_URL: ${{ vars.APP_HEALTH_URL }}
+          APP_HEALTH_URL: ${{ vars.APP_HEALTH_URL || 'https://h-i-m.ethiodeploy.app/api/health' }}
         run: |
           if [ -z "$APP_HEALTH_URL" ]; then
-            echo "::error::Set the APP_HEALTH_URL repository variable to the deployed /api/health URL."
+            echo "::error::APP_HEALTH_URL is empty; check the workflow URL configuration."
             exit 1
           fi
           curl --fail --silent --show-error --max-time 30 "$APP_HEALTH_URL"
